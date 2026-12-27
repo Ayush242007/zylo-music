@@ -1,0 +1,7 @@
+.git/
+.env*
+*.log
+*.map
+coverage/
+node_modules/.cache/
+.cache/

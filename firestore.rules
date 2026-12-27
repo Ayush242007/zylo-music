@@ -1,0 +1,35 @@
+rules_version = '2';
+
+// ===============================================================
+// Cloud Firestore Security Rules — zylo-monitor-db (Enterprise)
+// ===============================================================
+//
+// Access Model:
+//   - Strict deny-all for direct client access (mobile, web, and
+//     unauthenticated or authenticated client SDKs).
+//   - All reads and writes go exclusively through the trusted
+//     Cloud Run Node.js backend using server-side ADC / Admin
+//     credentials, which are authorized via IAM and bypass
+//     Firestore Security Rules.
+//
+// Security Notes:
+//   - Because every direct client operation is denied at
+//     /{document=**}, client reads, queries, creates, updates,
+//     and deletes are blocked unconditionally.
+//   - Authentication, authorization, schema validation, and
+//     payload size limits must be enforced by the Cloud Run
+//     backend, since server-side credentials bypass these rules.
+//   - If direct client access is ever introduced later, replace
+//     this deny-all with explicit per-collection ownership/RBAC
+//     checks and validator functions for both create and update.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all direct client reads and writes across all documents
+    // and subcollections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
