@@ -1,6 +1,10 @@
 # Zylo Music Player
 
-> **Signed by `ayushtarani`** — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.0.8+9`).
+[![Author](https://img.shields.io/badge/Author-ayushtarani-fa2d48?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ayush242007)
+[![Version](https://img.shields.io/badge/Version-v1.0.8%2B9-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/tag/v1.0.8)
+[![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ayush242007/zylo-music/raw/main/releases/Zylo-v1.0.8-ayushtarani.apk)
+
+> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.0.8+9`).
 
 ## Download APK
 
