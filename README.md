@@ -2,6 +2,11 @@
 
 > **Signed by `ayushtarani`** — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.0.8+9`).
 
+## Download APK
+
+- **[Download Zylo-v1.0.8-ayushtarani.apk](https://github.com/Ayush242007/zylo-music/raw/main/releases/Zylo-v1.0.8-ayushtarani.apk)** (66 MB • Android 7.0+ / minSdk 24 • Universal APK)
+- SHA-256: `144c55e14a3fa314c3a72c79d90cf3f3f46e04b6e12c2e6540314898643cca13`
+
 ## Features
 
 - **Frosted Dark Apple Music–Style UI** — Floating blurred tab bar (Home, Discover, Library, Search), ambient album-art gradient background, mini-player capsule, and smooth Now Playing sheet.
