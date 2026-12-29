@@ -9,16 +9,15 @@ import '../metadata/metadata_service.dart';
 import '../storage/local_storage_service.dart';
 import '../stream_resolver/audio_source_resolver.dart';
 
-/// 100% free, zero-API-key Smart Play & taste-learning recommendation engine.
+/// 100% free, zero-API-key infinite Smart Play & taste-learning radio engine.
 ///
 /// Combines:
-/// 1. Deezer public `artist/{id}/related` + top tracks (same-vibe peer artists)
+/// 1. Deezer public `artist/{id}/related` + 2nd-hop expansion (same-vibe peers)
 /// 2. Saavn / YouTube related tracks (Bollywood, Punjabi & indie coverage)
 /// 3. On-device taste profile (`SharedPreferences` + SQLite history):
 ///    - Play: +2   • Listen >45%: +3   • Like: +6   • Unlike: -2
-///    - Early manual skip (3–22s): -2 + short-term skip-title avoid list
-/// 4. Strict base-title deduplication so Smart Play never queues duplicate
-///    song names (e.g. "Safar" → "Safar (Slowed)" / "Safar - Acoustic").
+///    - Early manual skip (2–30s / <40%): -2 + short-term skipped-artist avoid list
+/// 4. Strict base-title deduplication + chart safety net so suggestions NEVER end!
 class RecommendationsService {
   RecommendationsService({
     required this._metadata,
@@ -34,6 +33,7 @@ class RecommendationsService {
   bool _tasteLoaded = false;
   final Map<String, int> _artistScores = {};
   final List<String> _recentSkipKeys = [];
+  final List<String> _recentSkipArtists = [];
 
   static final RegExp _suffixNoise = RegExp(
     r'\s*-\s*(?:from|ost|slowed|reverb|lofi|lo-fi|remix|acoustic|reprise|unplugged|live|version|instrumental|karaoke|cover|8d|sped up|nightcore|radio edit|edit|extended|original|male|female|sad|duet).*$',
@@ -74,6 +74,16 @@ class RecommendationsService {
     return false;
   }
 
+  bool isSkippedArtist(String artist) {
+    if (_recentSkipArtists.isEmpty) return false;
+    final lower = artist.toLowerCase();
+    for (final s in _recentSkipArtists) {
+      final ex = s.toLowerCase();
+      if (ex.length >= 2 && lower.contains(ex)) return true;
+    }
+    return false;
+  }
+
   Future<void> _ensureTasteLoaded() async {
     if (_tasteLoaded) return;
     _tasteLoaded = true;
@@ -93,17 +103,21 @@ class RecommendationsService {
       if (skips is List) {
         _recentSkipKeys.addAll(skips.whereType<String>().take(25));
       }
+      final skipArtists = map['skipArtists'];
+      if (skipArtists is List) {
+        _recentSkipArtists.addAll(skipArtists.whereType<String>().take(8));
+      }
     } catch (_) {}
   }
 
   Future<void> _saveTaste() async {
     try {
-      if (_artistScores.length > 50) {
+      if (_artistScores.length > 55) {
         final entries = _artistScores.entries.toList()
           ..sort((a, b) => b.value.abs().compareTo(a.value.abs()));
         _artistScores
           ..clear()
-          ..addEntries(entries.take(50));
+          ..addEntries(entries.take(55));
       }
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
@@ -111,6 +125,7 @@ class RecommendationsService {
         jsonEncode({
           'artists': _artistScores,
           'skips': _recentSkipKeys.take(25).toList(),
+          'skipArtists': _recentSkipArtists.take(8).toList(),
         }),
       );
     } catch (_) {}
@@ -125,6 +140,11 @@ class RecommendationsService {
         _artistScores.remove(artist);
       } else {
         _artistScores[artist] = next;
+      }
+      // If user explicitly plays or likes a previously skipped artist, un-ban them
+      if (delta > 0) {
+        final lower = artist.toLowerCase();
+        _recentSkipArtists.removeWhere((x) => x.toLowerCase() == lower);
       }
     }
     await _saveTaste();
@@ -147,6 +167,17 @@ class RecommendationsService {
         _recentSkipKeys.removeRange(25, _recentSkipKeys.length);
       }
     }
+    final names = extractArtistNames(track.artist);
+    if (names.isNotEmpty) {
+      final primary = names.first;
+      _recentSkipArtists.removeWhere(
+        (x) => x.toLowerCase() == primary.toLowerCase(),
+      );
+      _recentSkipArtists.insert(0, primary);
+      if (_recentSkipArtists.length > 8) {
+        _recentSkipArtists.removeRange(8, _recentSkipArtists.length);
+      }
+    }
     await _bumpArtistTaste(track, -2);
   }
 
@@ -159,17 +190,18 @@ class RecommendationsService {
     final display = <String, String>{};
 
     _artistScores.forEach((name, pts) {
-      if (pts <= 0) return;
+      if (pts <= 0 || isSkippedArtist(name)) return;
       final key = name.toLowerCase();
       combined[key] = (combined[key] ?? 0) + pts;
       display[key] = name;
     });
 
-    final dbTop = await _storage.getTopArtists(limit: 8);
+    final dbTop = await _storage.getTopArtists(limit: 10);
     for (var i = 0; i < dbTop.length; i++) {
       final a = dbTop[i];
+      if (isSkippedArtist(a)) continue;
       final key = a.toLowerCase();
-      combined[key] = (combined[key] ?? 0) + (8 - i);
+      combined[key] = (combined[key] ?? 0) + (8 - i).clamp(1, 8);
       display[key] ??= a;
     }
 
@@ -189,29 +221,29 @@ class RecommendationsService {
     required Track seed,
     required Set<String> excludeIds,
     required Set<String> excludeCanonicalKeys,
-    int limit = 8,
+    int limit = 12,
   }) async {
     await _ensureTasteLoaded();
     final tasteArtists = await _getTasteArtists(
-      limit: 2,
+      limit: 3,
       excludeArtist: seed.artist,
     );
 
     // Build strict excluded base-title set (seed + existing queue + recent skips)
     final excludedBaseTitles = <String>{
       baseTitleKey(seed.title),
-      ..._recentSkipKeys.take(12),
+      ..._recentSkipKeys.take(15),
     }..removeWhere((k) => k.isEmpty);
     for (final k in excludeCanonicalKeys) {
       final bk = baseTitleKey(k.split('|').first);
       if (bk.isNotEmpty) excludedBaseTitles.add(bk);
     }
 
-    // Query Deezer related + StreamResolver related + user taste artists in parallel
+    // Parallel discovery: Deezer related + StreamResolver related + user taste artists
     final futures = <Future<List<Track>>>[
-      _metadata.getDeezerRelatedTracks(seed, limit: limit + 6),
-      _streamResolver.getRelatedTracks(seed, limit: limit + 4),
-      for (final ta in tasteArtists) _metadata.searchTracks(ta, limit: 6),
+      _metadata.getDeezerRelatedTracks(seed, limit: limit + 10),
+      _streamResolver.getRelatedTracks(seed, limit: limit + 8),
+      for (final ta in tasteArtists) _metadata.searchTracks(ta, limit: 8),
     ];
 
     final results = await Future.wait(futures);
@@ -227,9 +259,10 @@ class RecommendationsService {
     final artistCounts = <String, int>{};
     final out = <Track>[];
 
-    bool tryAdd(Track track, {int maxPerArtist = 2}) {
+    bool tryAdd(Track track, {int maxPerArtist = 2, bool allowSkipped = false}) {
       if (track.id.isEmpty || seenIds.contains(track.id)) return false;
       if (excludeCanonicalKeys.contains(track.canonicalKey)) return false;
+      if (!allowSkipped && isSkippedArtist(track.artist)) return false;
       if (isSameOrExcludedTitle(track.title, seenTitles)) return false;
       final bk = baseTitleKey(track.title);
       if (bk.isEmpty) return false;
@@ -246,7 +279,7 @@ class RecommendationsService {
     }
 
     // Round-robin interleave: Deezer vibe peers -> user taste picks -> resolver picks
-    for (var i = 0; i < 6 && out.length < limit; i++) {
+    for (var i = 0; i < 8 && out.length < limit; i++) {
       if (i < peerPool.length) tryAdd(peerPool[i], maxPerArtist: 2);
       for (final pool in tastePools) {
         if (i < pool.length && out.length < limit) {
@@ -265,13 +298,33 @@ class RecommendationsService {
       }
     }
 
-    if (out.length < 4) {
-      final charts = await _metadata.getTrendingCharts(limit: limit + 4);
-      charts.shuffle(_rng);
-      for (final t in charts) {
-        if (out.length >= limit) break;
-        tryAdd(t, maxPerArtist: 2);
-      }
+    // 2nd-hop expansion: pick a fresh peer track and expand its related artists
+    // so long listening sessions NEVER hit a dead end!
+    if (out.length < limit && out.isNotEmpty) {
+      try {
+        final hopSeed = out[_rng.nextInt(out.length)];
+        final hopTracks = await _metadata.getDeezerRelatedTracks(
+          hopSeed,
+          limit: limit + 6,
+        );
+        hopTracks.shuffle(_rng);
+        for (final t in hopTracks) {
+          if (out.length >= limit) break;
+          tryAdd(t, maxPerArtist: 2);
+        }
+      } catch (_) {}
+    }
+
+    // Endless safety net: top up from trending charts when a niche artist pool runs dry
+    if (out.length < limit) {
+      try {
+        final charts = await _metadata.getTrendingCharts(limit: 30);
+        charts.shuffle(_rng);
+        for (final t in charts) {
+          if (out.length >= limit) break;
+          tryAdd(t, maxPerArtist: 2);
+        }
+      } catch (_) {}
     }
 
     return out;
@@ -298,7 +351,9 @@ class RecommendationsService {
     for (final list in lists) {
       for (final track in list) {
         final bk = baseTitleKey(track.title);
-        if (bk.isNotEmpty && seenTitles.add(bk)) picks.add(track);
+        if (bk.isNotEmpty && seenTitles.add(bk) && !isSkippedArtist(track.artist)) {
+          picks.add(track);
+        }
       }
     }
 

@@ -1,24 +1,23 @@
 # Zylo Music Player
 
 [![Author](https://img.shields.io/badge/Author-ayushtarani-fa2d48?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ayush242007)
-[![Version](https://img.shields.io/badge/Version-v1.1.0%2B12-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v1.2.0%2B13-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ayush242007/zylo-music/releases/latest)
-[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-zylo--music.cloud.run-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
+[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v1.0.21-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
 
-> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.1.0+12`) and iPhone Safari Web PWA (`web_app/`).
+> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.2.0+13`) and iPhone Safari Web PWA (`web_app/`, `v1.0.21`).
 
 ## Download & Auto-Update
 
-- **Latest Release APK:** **[Download Zylo v1.1.0](https://github.com/Ayush242007/zylo-music/releases/latest)** (Android 7.0+ / minSdk 24)
+- **Latest Release APK:** **[Download Zylo v1.2.0](https://github.com/Ayush242007/zylo-music/releases/latest)** (Android 7.0+ / minSdk 24)
 - **iPhone Safari / Web PWA:** **[https://zylo-music.cloud.run](https://zylo-music.cloud.run)** *(Tap Share → Add to Home Screen)*
 - **In-App Updates:** Starting with **v1.1.0+12**, Zylo checks GitHub Releases automatically on launch (and via **Settings → App Updates → Check for Updates**). Whenever a newer release APK is published on GitHub, users see an **Update Available** sheet right inside the app, download with live progress, and install **in-place** without losing playlists, likes, or listening taste!
 
-## What's New in v1.1.0+12
+## What's New in v1.2.0+13 (Web v1.0.21)
 
-- **In-App Self-Updater (GitHub Releases)** — Zero Play Store needed. Future releases posted to GitHub Releases appear automatically inside Zylo with release notes, live MB/percentage progress, Cancel, Skip Version, and in-place Android installation (`FileProvider` + `REQUEST_INSTALL_PACKAGES`).
-- **Smart Play & On-Device Taste-Learning Radio** — Tapping a song in **Search** starts matching-vibe Smart Play instead of queueing duplicate songs with the same name (like `"Safar"` → `"Safar"`). Learns privately on-device from plays (`+2`), full listens >45% (`+3`), likes (`+6`), unlikes (`-2`), and early skips (`-2`), combined with Deezer related artists and strict base-title deduplication.
-- **True Fisher–Yates Shuffle Play** — Synced **Shuffle** buttons on Playlists, Liked Songs, Discover, Up Next Queue, and Now Playing. Actually reorders upcoming tracks (keeping the active song pinned) and restores original order when turned OFF.
-- **Floating Long-Press Icon Popup** — Hold any song (~450ms) or tap `•••` to pop a blurred liquid-glass card near the tapped song with artwork + title preview and circular quick actions: **Play Now, Play Next, Queue, Playlist, Like/Liked, Share, Save/Offline, Remove**.
+- **Infinite Skip-Adaptive Smart Play** — Suggestions never stop after 6 songs! Uses organic seed rotation, 2nd-hop Deezer related-artist expansion, and a trending chart safety net to keep queuing fresh matching-vibe tracks forever. Skipping a song early automatically removes upcoming unplayed tracks by that artist (preserving Liked Songs), records a short-term avoid penalty (cleared if you play/like them later), and immediately refills the queue.
+- **Apple Music–Style Dual-Deck AutoMix Blend** — Real dual-deck (`_deckA` / `_deckB`) engine on Android (and dual-`<audio>` engine on Web foreground) silently pre-buffers the next track ~20s early and performs a smooth **equal-power `cos`/`sin` crossfade** with zero silent gap between songs. Wired directly to **Settings → Playback Transitions** (`Off`, `Gapless`, `Simple Crossfade 1–12s`, and `AI AutoMix`: `Subtle` / `Balanced` / `DJ Blend`) with a live `"Mixing into …"` badge in Now Playing.
+- **Also included from v1.1.0:** In-app GitHub Releases self-updater, Smart Play taste-learning radio, true Fisher–Yates Shuffle Play, and floating blurred long-press icon popup.
 
 ## Features
 

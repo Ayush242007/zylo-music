@@ -104,7 +104,12 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     this._onPlaybackEvent,
     this._onAudioSessionIdChanged,
     this._offlineArtUriProvider,
-  }) : _player = AudioPlayer(
+  }) : _deckA = AudioPlayer(
+          handleInterruptions: false,
+          handleAudioSessionActivation: false,
+          androidApplyAudioAttributes: true,
+        ),
+        _deckB = AudioPlayer(
           handleInterruptions: false,
           handleAudioSessionActivation: false,
           androidApplyAudioAttributes: true,
@@ -112,7 +117,13 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _init();
   }
 
-  final AudioPlayer _player;
+  final AudioPlayer _deckA;
+  final AudioPlayer _deckB;
+  int _activeDeck = 0;
+
+  AudioPlayer get _player => _activeDeck == 0 ? _deckA : _deckB;
+  AudioPlayer get _standbyDeck => _activeDeck == 0 ? _deckB : _deckA;
+
   final AudioSourceResolver _resolver;
   final RecommendationsService _recommendations;
   final LocalStorageService _storage;
@@ -154,6 +165,17 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   double _sessionVolume = 1.0;
   String? _autoplayTriggeredForTrackId;
   String? _tasteBoostedTrackId;
+  // Dual-deck AutoMix equal-power blend state (Apple Music-style seamless overlap)
+  bool _autoMixEnabled = true;
+  int _crossfadeSeconds = 6;
+  bool _isCrossfading = false;
+  bool _isPreparingStandby = false;
+  String? _standbyTrackId;
+  int? _standbyQueueIndex;
+  ResolvedAudioStream? _standbyStream;
+  Track? _standbyTrack;
+  String? _mixingIntoTitle;
+  Timer? _mixTimer;
   Future<void> _opChain = Future<void>.value();
   Timer? _heartbeatTimer;
 
@@ -210,6 +232,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _qualitySettings = _storage.loadQualitySettings();
     final appSettings = _storage.loadSettings();
     _autoplayEnabled = appSettings.smartAutoplay;
+    _syncAutoMixFromQuality(_qualitySettings);
     final preload = _preloadCache;
     if (preload != null) {
       unawaited(preload.setEnabled(appSettings.preloadNextSongs));
@@ -271,17 +294,26 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }
 
   void _bindPlayerListeners() {
+    _bindDeck(0, _deckA);
+    _bindDeck(1, _deckB);
+  }
+
+  void _bindDeck(int deckIndex, AudioPlayer deck) {
     _subscriptions.add(
-      _player.playbackEventStream.listen(
-        (event) => _broadcastState(resolving: _isResolving),
+      deck.playbackEventStream.listen(
+        (_) {
+          if (deckIndex != _activeDeck) return;
+          _broadcastState(resolving: _isResolving);
+        },
         onError: (Object e) {
-          debugPrint('[ZyloAudio] playbackEventStream error: $e');
+          debugPrint('[ZyloAudio] deck$deckIndex playbackEventStream error: $e');
         },
       ),
     );
     _subscriptions.add(
-      _player.playerStateStream.listen(
+      deck.playerStateStream.listen(
         (state) {
+          if (deckIndex != _activeDeck) return;
           _playingSubject.add(state.playing);
           _playerStateSubject.add(state);
         },
@@ -289,20 +321,27 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       ),
     );
     _subscriptions.add(
-      _player.bufferedPositionStream.listen(
-        _bufferedSubject.add,
-        onError: (_) {},
-      ),
-    );
-    _subscriptions.add(
-      _player.durationStream.listen(
-        _durationSubject.add,
-        onError: (_) {},
-      ),
-    );
-    _subscriptions.add(
-      _player.positionStream.listen(
+      deck.bufferedPositionStream.listen(
         (pos) {
+          if (deckIndex != _activeDeck) return;
+          _bufferedSubject.add(pos);
+        },
+        onError: (_) {},
+      ),
+    );
+    _subscriptions.add(
+      deck.durationStream.listen(
+        (dur) {
+          if (deckIndex != _activeDeck) return;
+          _durationSubject.add(dur);
+        },
+        onError: (_) {},
+      ),
+    );
+    _subscriptions.add(
+      deck.positionStream.listen(
+        (pos) {
+          if (deckIndex != _activeDeck) return;
           _lastKnownPosition = pos;
           _positionSubject.add(pos);
           _maybePrefetchAutoplay(pos);
@@ -311,20 +350,23 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       ),
     );
     _subscriptions.add(
-      _player.errorStream.listen(
+      deck.errorStream.listen(
         (PlayerException error) {
-          debugPrint('[ZyloAudio] errorStream: ${error.code} ${error.message}');
+          if (deckIndex != _activeDeck) return;
+          debugPrint('[ZyloAudio] deck$deckIndex errorStream: ${error.code} ${error.message}');
           unawaited(_handlePlaybackError(error));
         },
         onError: (_) {},
       ),
     );
     _subscriptions.add(
-      _player.processingStateStream.listen(
+      deck.processingStateStream.listen(
         (state) {
+          if (deckIndex != _activeDeck) return;
           if (state == ProcessingState.completed &&
               !_isResolving &&
-              !_isHandlingCompletion) {
+              !_isHandlingCompletion &&
+              !_isCrossfading) {
             unawaited(_onTrackCompleted());
           }
         },
@@ -333,8 +375,11 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     );
     if (Platform.isAndroid) {
       _subscriptions.add(
-        _player.androidAudioSessionIdStream.listen(
-          _notifyAudioSessionId,
+        deck.androidAudioSessionIdStream.listen(
+          (id) {
+            if (deckIndex != _activeDeck) return;
+            _notifyAudioSessionId(id);
+          },
           onError: (_) {},
         ),
       );
@@ -358,13 +403,242 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       _tasteBoostedTrackId = track.id;
       unawaited(_recommendations.recordFullListen(track));
     }
-    if (!_autoplayEnabled) return;
-    if (_autoplayTriggeredForTrackId == track.id) return;
-    if (total <= const Duration(seconds: 25)) return;
-    if (total - pos <= const Duration(seconds: 25)) {
+    if (_autoplayEnabled &&
+        _autoplayTriggeredForTrackId != track.id &&
+        total > const Duration(seconds: 25) &&
+        total - pos <= const Duration(seconds: 30)) {
       _autoplayTriggeredForTrackId = track.id;
       unawaited(_ensureAutoplayQueue());
     }
+    // Apple Music-style AutoMix: silently pre-buffer standby deck ~20s before end,
+    // then start true equal-power crossfade ~6s before end (zero silent gap!).
+    if (_autoMixEnabled &&
+        !_isResolving &&
+        _repeatMode != RepeatModeOption.one &&
+        total > const Duration(seconds: 30)) {
+      final remainingMs = (total - pos).inMilliseconds;
+      final fadeMs = (_crossfadeSeconds.clamp(1, 12)) * 1000;
+      if (remainingMs <= 20000 && remainingMs > fadeMs && !_isCrossfading) {
+        unawaited(_prepareStandbyForMix());
+      } else if (remainingMs <= fadeMs &&
+          remainingMs > 400 &&
+          !_isCrossfading) {
+        unawaited(_startAutoMixBlend());
+      }
+    }
+  }
+
+  void _cancelAutoMix({bool restoreVolume = true}) {
+    _mixTimer?.cancel();
+    _mixTimer = null;
+    if (_isCrossfading || _standbyTrackId != null) {
+      try {
+        unawaited(_standbyDeck.pause().catchError((_) {}));
+      } catch (_) {}
+    }
+    _isCrossfading = false;
+    _isPreparingStandby = false;
+    _standbyTrackId = null;
+    _standbyQueueIndex = null;
+    _standbyStream = null;
+    _standbyTrack = null;
+    _mixingIntoTitle = null;
+    if (restoreVolume) {
+      unawaited(_safeSetVolume(_sessionVolume));
+    }
+    _emitSnapshot();
+  }
+
+  Future<void> _prepareStandbyForMix() async {
+    if (!_autoMixEnabled || _isCrossfading || _isPreparingStandby) return;
+    final nextIdx = _peekNextIndex();
+    if (nextIdx == null || nextIdx == _currentIndex) return;
+    final nextTrack = _queue[nextIdx];
+    if (_standbyTrackId == nextTrack.id && _standbyStream != null) return;
+
+    _isPreparingStandby = true;
+    final prepGen = _loadGeneration;
+    try {
+      final preloaded = _preloadCache?.getReadyStream(
+        nextTrack.id,
+        qualityTier: _currentTargetTier,
+      );
+      final resolved = preloaded ??
+          await _resolver.resolveStream(
+            nextTrack,
+            quality: _currentTargetTier == QualityTier.dataSaver
+                ? AudioQuality.normal
+                : AudioQuality.high,
+            qualityTier: _currentTargetTier,
+          );
+      if (prepGen != _loadGeneration || _isCrossfading || !_autoMixEnabled) {
+        return;
+      }
+      if (_streamingLockedReason != null && !resolved.isOffline) {
+        return;
+      }
+      final nextItem = await _buildMediaItem(
+        nextTrack,
+        isOffline: resolved.isOffline,
+      );
+      if (prepGen != _loadGeneration || _isCrossfading) return;
+
+      final standby = _standbyDeck;
+      await standby.setVolume(0.0);
+      await standby
+          .setAudioSources(
+            [
+              AudioSource.uri(
+                resolved.uri,
+                headers: resolved.headers.isEmpty ? null : resolved.headers,
+                tag: nextItem,
+              ),
+            ],
+            initialIndex: 0,
+            initialPosition: Duration.zero,
+            preload: true,
+          )
+          .timeout(const Duration(seconds: 9));
+
+      if (prepGen != _loadGeneration || _isCrossfading) return;
+      _standbyTrackId = nextTrack.id;
+      _standbyQueueIndex = nextIdx;
+      _standbyStream = resolved;
+      _standbyTrack = nextTrack;
+      debugPrint('[ZyloAutoMix] Standby deck ready for "${nextTrack.title}"');
+    } catch (e) {
+      debugPrint('[ZyloAutoMix] Standby prep skipped: $e');
+      _standbyTrackId = null;
+      _standbyQueueIndex = null;
+      _standbyStream = null;
+      _standbyTrack = null;
+    } finally {
+      _isPreparingStandby = false;
+    }
+  }
+
+  Future<void> _startAutoMixBlend() async {
+    if (_isCrossfading || !_autoMixEnabled) return;
+    final nextIdx = _standbyQueueIndex ?? _peekNextIndex();
+    final nextTrack = _standbyTrack;
+    final nextStream = _standbyStream;
+    if (nextIdx == null ||
+        nextTrack == null ||
+        nextStream == null ||
+        nextIdx >= _queue.length ||
+        _queue[nextIdx].id != nextTrack.id) {
+      // Standby wasn't ready yet — try a quick prep and fall back cleanly to gapless
+      unawaited(_prepareStandbyForMix());
+      return;
+    }
+
+    final outDeck = _player;
+    final inDeck = _standbyDeck;
+    final blendGen = _loadGeneration;
+    final fadeMs = (_crossfadeSeconds.clamp(1, 12)) * 1000;
+    const tickMs = 60;
+    final totalSteps = (fadeMs / tickMs).round();
+    var step = 0;
+
+    _isCrossfading = true;
+    _mixingIntoTitle = nextTrack.title;
+    _emitSnapshot();
+
+    try {
+      await inDeck.setVolume(0.0);
+      await inDeck.setSpeed(1.0);
+      unawaited(inDeck.play().catchError((Object e) {
+        debugPrint('[ZyloAutoMix] standby play error: $e');
+      }));
+    } catch (e) {
+      debugPrint('[ZyloAutoMix] Failed to launch blend: $e');
+      _cancelAutoMix();
+      return;
+    }
+
+    final previousTrack = currentTrack;
+    final startedMs = DateTime.now().millisecondsSinceEpoch;
+    var swappedUi = false;
+
+    _mixTimer?.cancel();
+    _mixTimer = Timer.periodic(const Duration(milliseconds: tickMs), (timer) {
+      if (!_isCrossfading || blendGen != _loadGeneration) {
+        timer.cancel();
+        return;
+      }
+      step += 1;
+      final elapsed = DateTime.now().millisecondsSinceEpoch - startedMs;
+      final p = (elapsed / fadeMs).clamp(0.0, 1.0);
+
+      // Equal-power S-curve crossfade (no middle volume dip!)
+      final outGain = math.cos(p * math.pi * 0.5) * _sessionVolume;
+      final inGain = math.sin(p * math.pi * 0.5) * _sessionVolume;
+      unawaited(outDeck.setVolume(outGain.clamp(0.0, 1.0)).catchError((_) {}));
+      unawaited(inDeck.setVolume(inGain.clamp(0.0, 1.0)).catchError((_) {}));
+
+      // Flip active deck & notification metadata smoothly at the midpoint
+      if (!swappedUi && p >= 0.45) {
+        swappedUi = true;
+        final previousStream = _activeStream;
+        _activeDeck = 1 - _activeDeck;
+        _currentIndex = nextIdx;
+        _activeStream = nextStream;
+        _isOfflineTrack = nextStream.isOffline;
+        _lastError = null;
+        _tasteBoostedTrackId = null;
+        _autoplayTriggeredForTrackId = null;
+        _lastKnownPosition = _player.position;
+        _positionSubject.add(_player.position);
+        _bufferedSubject.add(_player.bufferedPosition);
+        _durationSubject.add(
+          _player.duration ??
+              (nextTrack.duration > Duration.zero ? nextTrack.duration : null),
+        );
+        _playingSubject.add(_player.playing);
+        _playerStateSubject.add(_player.playerState);
+        _preloadCache?.markActiveTrack(nextTrack.id);
+        if (Platform.isAndroid) {
+          _notifyAudioSessionId(_player.androidAudioSessionId);
+        }
+        if (previousTrack != null && previousTrack.id != nextTrack.id) {
+          _onPlaybackEvent?.call('stream_stop', previousTrack, previousStream);
+        }
+        unawaited(_storage.recordPlay(nextTrack).catchError((_) {}));
+        unawaited(_recommendations.recordPlay(nextTrack).catchError((_) {}));
+        _onTrackStarted?.call(nextTrack);
+        _onPlaybackEvent?.call('stream_start', nextTrack, nextStream);
+        unawaited(_buildMediaItem(nextTrack, isOffline: nextStream.isOffline)
+            .then((item) {
+          if (blendGen == _loadGeneration) _emitMediaItemIfChanged(item);
+        }).catchError((_) {}));
+        _emitSnapshot();
+        _broadcastState(resolving: false);
+      }
+
+      if (p >= 1.0 || step >= totalSteps + 6) {
+        timer.cancel();
+        _mixTimer = null;
+        _isCrossfading = false;
+        _standbyTrackId = null;
+        _standbyQueueIndex = null;
+        _standbyStream = null;
+        _standbyTrack = null;
+        _mixingIntoTitle = null;
+        unawaited(() async {
+          try {
+            await outDeck.pause();
+            await outDeck.setVolume(_sessionVolume);
+          } catch (_) {}
+          try {
+            await inDeck.setVolume(_sessionVolume);
+          } catch (_) {}
+        }());
+        _emitSnapshot();
+        _broadcastState(resolving: false);
+        _schedulePreloadUpcoming();
+        unawaited(_ensureAutoplayQueue());
+      }
+    });
   }
 
   /// Locks streaming immediately if server marks account suspended/revoked.
@@ -377,8 +651,30 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _emitSnapshot();
   }
 
+  void _syncAutoMixFromQuality(AudioQualitySettings q) {
+    switch (q.transitionMode) {
+      case TransitionMode.off:
+        _autoMixEnabled = false;
+      case TransitionMode.gapless:
+        _autoMixEnabled = true;
+        _crossfadeSeconds = 1;
+      case TransitionMode.simpleCrossfade:
+        _autoMixEnabled = true;
+        _crossfadeSeconds = q.crossfadeDurationSeconds.clamp(1, 12);
+      case TransitionMode.aiAutoMix:
+        _autoMixEnabled = true;
+        _crossfadeSeconds = switch (q.autoMixIntensity) {
+          AutoMixIntensity.subtle => 4,
+          AutoMixIntensity.balanced => 6,
+          AutoMixIntensity.djBlend => 9,
+        };
+    }
+  }
+
   void updateQualitySettings(AudioQualitySettings settings) {
     _qualitySettings = settings;
+    _syncAutoMixFromQuality(settings);
+    _cancelAutoMix();
     _emitSnapshot();
     _schedulePreloadUpcoming();
   }
@@ -399,6 +695,8 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     AudioQualitySettings updated,
   ) async {
     _qualitySettings = updated;
+    _syncAutoMixFromQuality(updated);
+    _cancelAutoMix();
     _emitSnapshot();
     if (currentTrack != null && _currentIndex >= 0) {
       await _loadAndPlayIndex(
@@ -416,6 +714,8 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     required bool autoplayEnabled,
   }) {
     _autoplayEnabled = autoplayEnabled;
+    _autoMixEnabled = crossfadeEnabled;
+    _crossfadeSeconds = crossfadeDurationSeconds.clamp(3, 10);
     _qualitySettings = _qualitySettings.copyWith(
       transitionMode: crossfadeEnabled
           ? (_qualitySettings.transitionMode == TransitionMode.off
@@ -424,6 +724,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
           : TransitionMode.off,
       crossfadeDurationSeconds: crossfadeDurationSeconds.clamp(1, 12),
     );
+    if (!_autoMixEnabled) _cancelAutoMix();
     _emitSnapshot();
     if (autoplayEnabled) unawaited(_ensureAutoplayQueue());
   }
@@ -435,6 +736,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }
 
   void toggleShuffle() {
+    _cancelAutoMix();
     final active = currentTrack;
     _shuffleEnabled = !_shuffleEnabled;
     _upcomingShuffleTrackIds.clear();
@@ -478,6 +780,9 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       RepeatModeOption.all => RepeatModeOption.one,
       RepeatModeOption.one => RepeatModeOption.off,
     };
+    if (_repeatMode == RepeatModeOption.one) {
+      _cancelAutoMix();
+    }
     _emitSnapshot();
     _broadcastState(resolving: _isResolving);
     _schedulePreloadUpcoming();
@@ -485,6 +790,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   Future<void> shufflePlayQueue(List<Track> tracks) async {
     if (tracks.isEmpty) return;
+    _cancelAutoMix();
     _unshuffledQueue = List<Track>.of(tracks);
     final shuffled = List<Track>.of(tracks)..shuffle(_rng);
     _shuffleEnabled = true;
@@ -497,13 +803,14 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _syncMediaQueue();
     _emitSnapshot();
     await _loadAndPlayIndex(0);
-    unawaited(_ensureAutoplayQueue());
+    unawaited(_ensureAutoplayQueue(force: true));
   }
 
   /// Starts Smart Play radio from a Search result: plays ONLY the tapped song
   /// and immediately queues different, similar-vibe songs tailored to taste
   /// instead of playing identically-named search hits back-to-back.
   Future<void> playTrackWithSmartRadio(Track track) async {
+    _cancelAutoMix();
     _unshuffledQueue = [];
     _upcomingShuffleTrackIds.clear();
     _queue
@@ -520,6 +827,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   Future<void> playQueue(List<Track> tracks, {int initialIndex = 0}) async {
     if (tracks.isEmpty) return;
+    _cancelAutoMix();
     final safeIdx = initialIndex.clamp(0, tracks.length - 1);
     _unshuffledQueue = List<Track>.of(tracks);
     _upcomingShuffleTrackIds.clear();
@@ -569,6 +877,9 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     final insertAt = (_currentIndex + 1).clamp(0, _queue.length);
     _queue.insert(insertAt, track);
     _upcomingShuffleTrackIds.clear();
+    if (_standbyTrackId != null && _standbyTrackId != track.id) {
+      _cancelAutoMix();
+    }
     _syncMediaQueue();
     _emitSnapshot();
     _schedulePreloadUpcoming();
@@ -589,6 +900,11 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   void removeFromQueue(int index) {
     if (index < 0 || index >= _queue.length) return;
     final removedId = _queue[index].id;
+    if (removedId == _standbyTrackId ||
+        index == _currentIndex ||
+        index == _currentIndex + 1) {
+      _cancelAutoMix();
+    }
     _upcomingShuffleTrackIds.remove(removedId);
     if (index == _currentIndex) {
       _queue.removeAt(index);
@@ -624,6 +940,15 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       _currentIndex += 1;
     }
 
+    if (_standbyTrackId != null) {
+      final nextIdx = _peekNextIndex();
+      if (nextIdx == null || _queue[nextIdx].id != _standbyTrackId) {
+        _cancelAutoMix();
+      } else {
+        _standbyQueueIndex = nextIdx;
+      }
+    }
+
     _upcomingShuffleTrackIds.clear();
     _syncMediaQueue();
     _emitSnapshot();
@@ -632,6 +957,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   Future<void> jumpToQueueIndex(int index) async {
     if (index < 0 || index >= _queue.length) return;
+    _cancelAutoMix();
     _currentIndex = index;
     _isExplicitStop = false;
     _emitSnapshot();
@@ -679,6 +1005,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }) async {
     if (index < 0 || index >= _queue.length) return;
 
+    _cancelAutoMix();
     final gen = ++_loadGeneration;
     final previousTrack = currentTrack;
     final track = _queue[index];
@@ -911,13 +1238,24 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     }
   }
 
+  int _autoplaySeedCursor = 0;
+
   Future<void> _ensureAutoplayQueue({bool force = false}) async {
     if (_isAutoplayLoading || _queue.isEmpty) return;
     if (!force && !_autoplayEnabled) return;
     final remaining = _queue.length - 1 - _currentIndex;
     if (!force && remaining > AppConstants.autoplayPrefetchThreshold) return;
 
-    final seed = currentTrack ?? _queue.last;
+    // Rotate seeds organically across the tail & active track so suggestions
+    // keep evolving forever instead of looping on a single seed.
+    final Track seed;
+    if (_queue.length > 2 && (_autoplaySeedCursor % 2 == 1 || remaining <= 2)) {
+      seed = _queue.last;
+    } else {
+      seed = currentTrack ?? _queue.last;
+    }
+    _autoplaySeedCursor += 1;
+
     _isAutoplayLoading = true;
     _emitSnapshot();
 
@@ -926,18 +1264,62 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         seed: seed,
         excludeIds: _queue.map((t) => t.id).toSet(),
         excludeCanonicalKeys: _queue.map((t) => t.canonicalKey).toSet(),
-        limit: 8,
+        limit: 12,
       );
       if (recs.isNotEmpty) {
         _queue.addAll(recs);
         _syncMediaQueue();
         _schedulePreloadUpcoming();
+      } else if (seed.id != _queue.last.id) {
+        // Retry once with the queue tail seed so the stream never runs dry.
+        final fallback = await _recommendations.getAutoplayNext(
+          seed: _queue.last,
+          excludeIds: _queue.map((t) => t.id).toSet(),
+          excludeCanonicalKeys: _queue.map((t) => t.canonicalKey).toSet(),
+          limit: 12,
+        );
+        if (fallback.isNotEmpty) {
+          _queue.addAll(fallback);
+          _syncMediaQueue();
+          _schedulePreloadUpcoming();
+        }
       }
     } catch (e) {
       debugPrint('[ZyloAudio] Autoplay prefetch skipped: $e');
     } finally {
       _isAutoplayLoading = false;
       _emitSnapshot();
+    }
+  }
+
+  Future<void> _adaptQueueOnSkip(Track skippedTrack) async {
+    await _recommendations.recordEarlySkip(skippedTrack);
+    if (_queue.isEmpty || _currentIndex < 0) return;
+    Set<String> likedIds = const {};
+    try {
+      likedIds = (await _storage.getLikedSongs()).map((t) => t.id).toSet();
+    } catch (_) {}
+
+    var removedCount = 0;
+    for (var i = _queue.length - 1; i > _currentIndex; i--) {
+      final candidate = _queue[i];
+      if (likedIds.contains(candidate.id)) continue;
+      if (_recommendations.isSkippedArtist(candidate.artist)) {
+        if (candidate.id == _standbyTrackId) {
+          _cancelAutoMix(restoreVolume: false);
+        }
+        _upcomingShuffleTrackIds.remove(candidate.id);
+        _queue.removeAt(i);
+        removedCount += 1;
+      }
+    }
+    if (removedCount > 0) {
+      _syncMediaQueue();
+      _emitSnapshot();
+      _schedulePreloadUpcoming();
+    }
+    if (_autoplayEnabled) {
+      unawaited(_ensureAutoplayQueue(force: true));
     }
   }
 
@@ -1014,6 +1396,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }
 
   Future<void> _onTrackCompleted() async {
+    if (_isCrossfading) return;
     _isHandlingCompletion = true;
     try {
       if (_repeatMode == RepeatModeOption.one) {
@@ -1027,7 +1410,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         return;
       }
       if (_autoplayEnabled && _queue.isNotEmpty) {
-        await _ensureAutoplayQueue();
+        await _ensureAutoplayQueue(force: true);
         if (_currentIndex + 1 < _queue.length) {
           await jumpToQueueIndex(_currentIndex + 1);
           return;
@@ -1061,6 +1444,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   @override
   Future<void> pause() async {
+    _cancelAutoMix();
     final track = currentTrack;
     if (track != null) {
       _onPlaybackEvent?.call('stream_stop', track, _activeStream);
@@ -1071,6 +1455,11 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   @override
   Future<void> seek(Duration position) async {
+    final total = _player.duration ?? currentTrack?.duration ?? Duration.zero;
+    if (_isCrossfading ||
+        (total > Duration.zero && total - position > const Duration(seconds: 22))) {
+      _cancelAutoMix();
+    }
     try {
       await _player.seek(position);
     } catch (_) {}
@@ -1098,12 +1487,17 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   @override
   Future<void> skipToNext() async {
     if (_queue.isEmpty) return;
+    _cancelAutoMix();
     final cur = currentTrack;
     final pos = _player.position;
-    if (cur != null &&
-        pos > const Duration(seconds: 3) &&
-        pos < const Duration(seconds: 22)) {
-      unawaited(_recommendations.recordEarlySkip(cur));
+    final total = _player.duration ?? cur?.duration ?? Duration.zero;
+    final isEarlySkip = cur != null &&
+        pos > const Duration(seconds: 2) &&
+        (pos < const Duration(seconds: 30) ||
+            (total > const Duration(seconds: 40) &&
+                pos.inMilliseconds / total.inMilliseconds < 0.4));
+    if (isEarlySkip) {
+      await _adaptQueueOnSkip(cur);
     }
     final nextIdx = _peekNextIndex();
     if (nextIdx != null) {
@@ -1111,7 +1505,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       return;
     }
     if (_autoplayEnabled) {
-      await _ensureAutoplayQueue();
+      await _ensureAutoplayQueue(force: true);
       if (_currentIndex + 1 < _queue.length) {
         await jumpToQueueIndex(_currentIndex + 1);
       }
@@ -1121,6 +1515,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   @override
   Future<void> skipToPrevious() async {
     if (_queue.isEmpty) return;
+    _cancelAutoMix();
     if (_player.position > const Duration(seconds: 3)) {
       await seek(Duration.zero);
       return;
@@ -1136,8 +1531,12 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _isExplicitStop = true;
     _loadGeneration += 1;
     _isResolving = false;
+    _cancelAutoMix();
     try {
-      await _player.stop();
+      await _deckA.stop();
+    } catch (_) {}
+    try {
+      await _deckB.stop();
     } catch (_) {}
     await _safeSetVolume(_sessionVolume);
     await _safeSetSpeed(1.0);
@@ -1171,11 +1570,15 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       autoplayEnabled: _autoplayEnabled,
       isResolving: _isResolving,
       isAutoplayLoading: _isAutoplayLoading,
-      isCrossfading: false,
-      mixingIntoTitle: null,
-      crossfadeEnabled: _qualitySettings.transitionMode != TransitionMode.off,
-      crossfadeDurationSeconds: _qualitySettings.crossfadeDurationSeconds,
-      transitionMode: _qualitySettings.transitionMode,
+      isCrossfading: _isCrossfading,
+      mixingIntoTitle: _mixingIntoTitle,
+      crossfadeEnabled: _autoMixEnabled,
+      crossfadeDurationSeconds: _crossfadeSeconds,
+      transitionMode: _autoMixEnabled
+          ? (_qualitySettings.transitionMode == TransitionMode.off
+              ? TransitionMode.aiAutoMix
+              : _qualitySettings.transitionMode)
+          : TransitionMode.off,
       autoMixIntensity: _qualitySettings.autoMixIntensity,
       beatSyncEnabled: _qualitySettings.beatSyncEnabled,
       eqHandoffEnabled: _qualitySettings.eqHandoffEnabled,
@@ -1248,6 +1651,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   Future<void> dispose() async {
     _heartbeatTimer?.cancel();
+    _mixTimer?.cancel();
     for (final sub in _subscriptions) {
       await sub.cancel();
     }
@@ -1258,7 +1662,8 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       _playingSubject.close(),
       _playerStateSubject.close(),
       snapshotSubject.close(),
-      _player.dispose(),
+      _deckA.dispose(),
+      _deckB.dispose(),
       if (_preloadCache != null) _preloadCache.dispose(),
     ]);
   }

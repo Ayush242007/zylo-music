@@ -40,7 +40,7 @@
     recent: [],
     playlists: [],
     queueState: { tracks: [], index: -1 },
-    taste: { artists: {}, skips: [] },
+    taste: { artists: {}, skips: [], skipArtists: [] },
     settings: { quality: 'high', preload: true, autoplay: true, volume: 1, shuffle: false },
   };
 
@@ -72,6 +72,7 @@
   let seekIgnoreUntil = 0;
   let autoplayInFlight = false;
   let autoplayLastSeedId = '';
+  let lastSkipAdaptToastAt = 0;
   let tasteBoostedTrackId = '';
   let queueDirty = false;
   let saveTimer = 0;
@@ -124,8 +125,9 @@
           ? {
               artists: ts.artists && typeof ts.artists === 'object' ? ts.artists : {},
               skips: Array.isArray(ts.skips) ? ts.skips.slice(0, 30) : [],
+              skipArtists: Array.isArray(ts.skipArtists) ? ts.skipArtists.slice(0, 10) : [],
             }
-          : { artists: {}, skips: [] },
+          : { artists: {}, skips: [], skipArtists: [] },
         settings: { ...defaultState.settings, ...(parsed.settings || {}) },
       };
     } catch {
@@ -538,6 +540,11 @@
       const next = Math.max(-10, Math.min(200, prev + delta));
       if (next === 0) delete state.taste.artists[a];
       else state.taste.artists[a] = next;
+      // If user explicitly plays/likes a previously skipped artist, un-ban them
+      if (delta > 0 && Array.isArray(state.taste.skipArtists)) {
+        const lower = a.toLowerCase();
+        state.taste.skipArtists = state.taste.skipArtists.filter((x) => x.toLowerCase() !== lower);
+      }
     }
     // Keep profile compact (top 45 entries by magnitude)
     const keys = Object.keys(state.taste.artists);
@@ -556,8 +563,13 @@
     const bk = baseTitleKey(track.title);
     if (bk) {
       state.taste.skips = [bk, ...(state.taste.skips || []).filter((x) => x !== bk)].slice(0, 25);
-      saveState();
     }
+    const primary = extractArtistNames(track.artist)[0];
+    if (primary) {
+      const cur = Array.isArray(state.taste.skipArtists) ? state.taste.skipArtists : [];
+      state.taste.skipArtists = [primary, ...cur.filter((x) => x.toLowerCase() !== primary.toLowerCase())].slice(0, 8);
+    }
+    saveState();
   }
 
   function getTopTasteArtists(limit = 5, excludeArtist = '') {
@@ -864,6 +876,7 @@
     const track = queue[currentIndex];
     if (!track) return;
     const gen = ++loadGen;
+    cancelAutoMix();
     clearResumeWatchdog();
     retriedTrackId = '';
     tasteBoostedTrackId = '';
@@ -876,6 +889,9 @@
     clearStatus();
     setBuffering(true);
     updateMediaSession(track);
+    if (queue.length - 1 - currentIndex <= 6) {
+      maybeEnsureAutoplay();
+    }
 
     // Grab cached stream SYNCHRONOUSLY before any await so iOS lock-screen `ended`
     // swaps src + calls play() in the exact same tick without dropping AVAudioSession!
@@ -996,44 +1012,62 @@
     }
   }
 
-  async function maybeEnsureAutoplay({ force = false, showToast = false } = {}) {
+  async function maybeEnsureAutoplay({ force = false, showToast = false, seedOverride = null, fromSkip = false } = {}) {
     if (!queue.length || autoplayInFlight) return;
     if (!force && !state.settings.autoplay) return;
-    if (!force && queue.length - 1 - currentIndex > 2) return;
-    const seed = queue[currentIndex] || queue[queue.length - 1];
-    if (!seed || (!force && seed.id === autoplayLastSeedId)) return;
+    const remaining = queue.length - 1 - currentIndex;
+    if (!force && remaining > 6) return;
+
+    // Rotate seed organically on long sessions so suggestions NEVER freeze or repeat!
+    const pickSeed = () => {
+      if (seedOverride) return seedOverride;
+      if (remaining > 2) return queue[queue.length - 1];
+      const cur = queue[currentIndex];
+      if (cur && cur.id !== autoplayLastSeedId) return cur;
+      if (state.liked.length && Math.random() < 0.35) {
+        return state.liked[Math.floor(Math.random() * Math.min(state.liked.length, 15))];
+      }
+      return queue[queue.length - 1] || cur;
+    };
+    const seed = pickSeed();
+    if (!seed) return;
+    if (!force && seed.id === autoplayLastSeedId && remaining > 2) return;
+
     autoplayInFlight = true;
     autoplayLastSeedId = seed.id;
     try {
-      const topArtists = getTopTasteArtists(4, seed.artist);
+      const topArtists = getTopTasteArtists(5, seed.artist);
       const excludeTitles = [
-        ...queue.slice(-18).map((t) => baseTitleKey(t.title)),
-        ...(state.taste?.skips || []).slice(0, 12),
+        ...queue.slice(-30).map((t) => baseTitleKey(t.title)),
+        ...(state.taste?.skips || []).slice(0, 15),
       ].filter(Boolean);
-      const uniqueExTitles = [...new Set(excludeTitles)].slice(0, 24);
-      const excludeIds = queue.slice(-40).map((t) => t.id).filter(Boolean);
+      const uniqueExTitles = [...new Set(excludeTitles)].slice(0, 32);
+      const excludeIds = queue.slice(-55).map((t) => t.id).filter(Boolean);
+      const skipArtists = (state.taste?.skipArtists || []).slice(0, 8);
 
       const params = new URLSearchParams({
         artist: seed.artist || '',
         title: seed.title || '',
+        limit: '14',
       });
       if (topArtists.length) params.set('topArtists', topArtists.join('|'));
       if (uniqueExTitles.length) params.set('excludeTitles', uniqueExTitles.join('|'));
       if (excludeIds.length) params.set('excludeIds', excludeIds.join(','));
+      if (skipArtists.length) params.set('excludeArtists', skipArtists.join('|'));
 
       const res = await fetch(`/api/related?${params.toString()}`);
       const data = await res.json();
       const existingIds = new Set(queue.map((t) => t.id));
       const existingTitles = new Set(queue.map((t) => baseTitleKey(t.title)).filter(Boolean));
       let added = 0;
-      for (const t of (data.tracks || []).slice(0, 12)) {
+      for (const t of (data.tracks || [])) {
         const bk = baseTitleKey(t.title);
         if (!t.id || existingIds.has(t.id) || (bk && existingTitles.has(bk))) continue;
         queue.push(t);
         existingIds.add(t.id);
         if (bk) existingTitles.add(bk);
         added += 1;
-        if (added >= 8) break;
+        if (added >= 12) break;
       }
       if (added > 0) {
         saveQueueState();
@@ -1041,12 +1075,196 @@
         else queueDirty = true;
         schedulePreloadNext2();
         if (showToast) toast(`Smart Play • ${added} similar songs queued`);
+        else if (fromSkip && Date.now() - lastSkipAdaptToastAt > 5000) {
+          lastSkipAdaptToastAt = Date.now();
+          toast('Adjusted suggestions to your vibe');
+        }
+      } else {
+        // Never stay permanently stuck on a seed that returned 0 new tracks
+        autoplayLastSeedId = '';
       }
     } catch {
       autoplayLastSeedId = '';
     } finally {
       autoplayInFlight = false;
     }
+  }
+
+  function adaptQueueOnSkip(skippedTrack) {
+    if (!skippedTrack) return;
+    recordEarlySkip(skippedTrack);
+    if (!state.settings.autoplay) return;
+    const skippedPrimary = extractArtistNames(skippedTrack.artist)[0]?.toLowerCase() || '';
+    const likedIds = new Set(state.liked.map((t) => t.id));
+    let removed = 0;
+    if (skippedPrimary && skippedPrimary.length >= 2) {
+      for (let i = queue.length - 1; i > currentIndex; i--) {
+        const t = queue[i];
+        if (!t || likedIds.has(t.id)) continue;
+        const p = extractArtistNames(t.artist)[0]?.toLowerCase() || '';
+        if (p === skippedPrimary) {
+          queue.splice(i, 1);
+          removed += 1;
+        }
+      }
+    }
+    if (removed > 0 || queue.length - 1 - currentIndex <= 8) {
+      autoplayLastSeedId = '';
+      const nextSeed = queue[currentIndex + 1] || state.liked[0] || state.recent[0] || null;
+      saveQueueState();
+      if (npView === 'queue') renderQueue();
+      else queueDirty = true;
+      maybeEnsureAutoplay({ force: true, seedOverride: nextSeed, fromSkip: true });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Foreground Dual-Audio Equal-Power AutoMix Blend (Apple Music–style)
+  // NOTE: On locked/hidden iOS Safari screens, WebKit suspends secondary <audio>,
+  // so we automatically fall back to our rock-solid single-deck gapless swap.
+  // ---------------------------------------------------------------------------
+  let mixStandbyAudio = null;
+  let mixPreparedTrackId = '';
+  let mixPreparedStream = null;
+  let isCrossfading = false;
+  let mixTimer = 0;
+  const MIX_PREP_WINDOW_SEC = 14;
+  const MIX_DURATION_SEC = 6.0;
+
+  function cancelAutoMix() {
+    if (mixTimer) {
+      clearInterval(mixTimer);
+      mixTimer = 0;
+    }
+    if (mixStandbyAudio) {
+      try {
+        mixStandbyAudio.pause();
+        mixStandbyAudio.src = '';
+      } catch {}
+    }
+    isCrossfading = false;
+    mixPreparedTrackId = '';
+    mixPreparedStream = null;
+    try { audio.volume = Math.max(0, Math.min(1, state.settings.volume ?? 1)); } catch {}
+    const pill = $('npStatus');
+    if (pill && pill.dataset.mixBadge === '1') {
+      pill.dataset.mixBadge = '';
+      clearStatus();
+    }
+  }
+
+  function showMixBadge(nextTitle) {
+    const el = $('npStatus');
+    if (!el) return;
+    el.dataset.mixBadge = '1';
+    el.textContent = `Mixing into ${nextTitle}…`;
+    el.classList.remove('hidden');
+  }
+
+  function prepareStandbyForMix() {
+    if (isCrossfading || document.visibilityState !== 'visible') return;
+    if (repeat === 'one' || currentIndex + 1 >= queue.length) return;
+    const nextT = queue[currentIndex + 1];
+    if (!nextT || mixPreparedTrackId === nextT.id) return;
+    const cached = getFreshCachedStream(nextT);
+    if (!cached || cached.isHls) return; // Keep native HLS single-deck for iOS safety
+
+    if (!mixStandbyAudio) {
+      mixStandbyAudio = new Audio();
+      mixStandbyAudio.playsInline = true;
+      mixStandbyAudio.preload = 'auto';
+    }
+    mixPreparedTrackId = nextT.id;
+    mixPreparedStream = cached;
+    try {
+      mixStandbyAudio.volume = 0;
+      mixStandbyAudio.src = cached.url;
+      mixStandbyAudio.load();
+    } catch {
+      mixPreparedTrackId = '';
+      mixPreparedStream = null;
+    }
+  }
+
+  function startEqualPowerBlend() {
+    if (isCrossfading || document.visibilityState !== 'visible') return false;
+    if (repeat === 'one' || currentIndex + 1 >= queue.length) return false;
+    const nextT = queue[currentIndex + 1];
+    if (!nextT || !mixStandbyAudio || mixPreparedTrackId !== nextT.id) return false;
+
+    const targetVol = Math.max(0, Math.min(1, state.settings.volume ?? 1));
+    isCrossfading = true;
+    showMixBadge(nextT.title);
+
+    mixStandbyAudio.currentTime = 0;
+    mixStandbyAudio.volume = 0;
+    const playPromise = mixStandbyAudio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        cancelAutoMix();
+      });
+    }
+
+    const startTs = performance.now();
+    const durationMs = MIX_DURATION_SEC * 1000;
+    const outAudio = audio;
+    const inAudio = mixStandbyAudio;
+
+    mixTimer = setInterval(() => {
+      if (!isCrossfading) {
+        clearInterval(mixTimer);
+        mixTimer = 0;
+        return;
+      }
+      const p = Math.min(1, (performance.now() - startTs) / durationMs);
+      // True equal-power S-curve (no volume dip in the middle!)
+      const outGain = Math.cos(p * Math.PI * 0.5) * targetVol;
+      const inGain = Math.sin(p * Math.PI * 0.5) * targetVol;
+      try {
+        outAudio.volume = Math.max(0, Math.min(1, outGain));
+        inAudio.volume = Math.max(0, Math.min(1, inGain));
+      } catch {}
+
+      if (p >= 1) {
+        clearInterval(mixTimer);
+        mixTimer = 0;
+        isCrossfading = false;
+        const mixedStream = mixPreparedStream;
+        mixPreparedTrackId = '';
+        mixPreparedStream = null;
+        const pill = $('npStatus');
+        if (pill && pill.dataset.mixBadge === '1') {
+          pill.dataset.mixBadge = '';
+          clearStatus();
+        }
+        // Hand playback seamlessly to primary audio element at exact blended position
+        const handoffPos = inAudio.currentTime || 0;
+        currentIndex += 1;
+        saveQueueState();
+        const activeTrack = queue[currentIndex];
+        try {
+          outAudio.pause();
+          attachStreamSource(mixedStream, { callLoad: true });
+          const restore = () => {
+            try { outAudio.currentTime = handoffPos; } catch {}
+            outAudio.volume = targetVol;
+            outAudio.play().catch(() => {});
+            try { inAudio.pause(); inAudio.src = ''; } catch {}
+          };
+          if (outAudio.readyState >= 1) restore();
+          else outAudio.addEventListener('loadedmetadata', restore, { once: true });
+        } catch {
+          loadCurrentTrack({ autoplay: true, fromEnded: true });
+          return;
+        }
+        syncTrackChrome(activeTrack, { deferHeavy: false });
+        updateMediaSession(activeTrack);
+        recordRecent(activeTrack);
+        schedulePreloadNext2();
+        maybeEnsureAutoplay();
+      }
+    }, 55);
+    return true;
   }
 
   function resumePlayback() {
@@ -1095,6 +1313,7 @@
     if (audio.paused) {
       resumePlayback();
     } else {
+      cancelAutoMix();
       clearResumeWatchdog();
       setPlayIconState(false);
       setBuffering(false);
@@ -1104,10 +1323,13 @@
 
   function nextTrack({ forcePlay = false, fromEnded = false } = {}) {
     if (!queue.length) return;
+    cancelAutoMix();
     const prevTrack = queue[currentIndex];
-    // Learn from manual early skips (3s–22s listened) so Smart Play adapts away from skips
-    if (!fromEnded && prevTrack && audio.currentTime > 3 && audio.currentTime < 22) {
-      recordEarlySkip(prevTrack);
+    const prevDur = audio.duration || prevTrack?.duration || 0;
+    const isEarlyManualSkip = !fromEnded && prevTrack && audio.currentTime > 2 &&
+      (audio.currentTime < 30 || (prevDur > 40 && audio.currentTime / prevDur < 0.4));
+    if (isEarlyManualSkip) {
+      adaptQueueOnSkip(prevTrack);
     }
     const wasPlaying = forcePlay || (!audio.paused && !audio.ended);
     if (repeat === 'one' && fromEnded) {
@@ -1126,6 +1348,15 @@
     } else if (repeat === 'all') {
       currentIndex = 0;
       loadCurrentTrack({ autoplay: wasPlaying, fromEnded });
+    } else {
+      // Queue hit end — force fresh endless suggestions and play immediately!
+      autoplayLastSeedId = '';
+      maybeEnsureAutoplay({ force: true }).then(() => {
+        if (currentIndex + 1 < queue.length) {
+          currentIndex += 1;
+          loadCurrentTrack({ autoplay: wasPlaying, fromEnded });
+        }
+      });
     }
   }
 
@@ -1268,6 +1499,7 @@
   });
   audio.addEventListener('ended', () => {
     clearResumeWatchdog();
+    if (isCrossfading) return;
     nextTrack({ forcePlay: true, fromEnded: true });
   });
   audio.addEventListener('error', () => {
@@ -1302,12 +1534,22 @@
       $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, dur - pos))}`;
     }
     if (!isScrubbing && document.visibilityState === 'visible') syncLyricsHighlight(pos);
-    // Keep upcoming 2 stream URLs guaranteed fresh well before song ends while locked
-    if (dur > 45 && dur - pos < 45) {
+    const rem = dur - pos;
+    // Keep upcoming suggestions & stream URLs fresh well before song ends
+    if (dur > 45 && rem < 45) {
       maybeEnsureAutoplay();
       schedulePreloadNext2();
-    } else if (dur > 20 && dur - pos < 20) {
+    } else if (dur > 20 && rem < 20) {
       schedulePreloadNext2();
+    }
+    // Foreground Apple Music–style AutoMix equal-power blend (no silent gap!)
+    if (!audio.paused && dur > 35 && document.visibilityState === 'visible' && repeat !== 'one') {
+      if (rem <= MIX_PREP_WINDOW_SEC && rem > MIX_DURATION_SEC) {
+        prepareStandbyForMix();
+      } else if (rem <= MIX_DURATION_SEC && rem > 0.4 && !isCrossfading) {
+        prepareStandbyForMix();
+        startEqualPowerBlend();
+      }
     }
   });
 

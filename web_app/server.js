@@ -541,7 +541,7 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.20', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.21', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
@@ -803,6 +803,8 @@ app.get('/api/related', async (req, res) => {
   const topArtistsRaw = String(req.query.topArtists || '').trim();
   const excludeTitlesRaw = String(req.query.excludeTitles || '').trim();
   const excludeIdsRaw = String(req.query.excludeIds || '').trim();
+  const excludeArtistsRaw = String(req.query.excludeArtists || '').trim();
+  const limit = Math.min(24, Math.max(8, Number(req.query.limit) || 14));
   if (!artist && !title) return res.json({ tracks: [] });
 
   const seedArtist = primaryArtist(artist) || '';
@@ -813,47 +815,58 @@ app.get('/api/related', async (req, res) => {
     if (k) excludedKeys.add(k);
   }
   const excludedIds = new Set(excludeIdsRaw.split(',').map((s) => s.trim()).filter(Boolean));
+  const excludedArtists = new Set(
+    excludeArtistsRaw
+      .split('|')
+      .map((s) => normalizeText(primaryArtist(s.trim())))
+      .filter(Boolean),
+  );
+  const isArtistExcluded = (candArtist) => {
+    if (!excludedArtists.size) return false;
+    const norm = normalizeText(candArtist);
+    for (const ex of excludedArtists) {
+      if (ex.length >= 2 && norm.includes(ex)) return true;
+    }
+    return false;
+  };
 
   const tasteArtists = topArtistsRaw
     .split('|')
     .map((s) => primaryArtist(s.trim()))
-    .filter((n) => n && normalizeText(n) !== normalizeText(seedArtist))
-    .slice(0, 3);
+    .filter((n) => n && normalizeText(n) !== normalizeText(seedArtist) && !isArtistExcluded(n))
+    .slice(0, 4);
 
-  const relCacheKey = `relatedv2:${(seedArtist || title).toLowerCase()}`;
+  const relCacheKey = `relatedv3:${(seedArtist || title).toLowerCase()}`;
   let relatedPeers = cacheGet(relCacheKey);
   if (!relatedPeers) {
-    relatedPeers = await fetchDeezerRelatedArtists(seedArtist, 5);
+    relatedPeers = await fetchDeezerRelatedArtists(seedArtist, 10);
     if (relatedPeers.length) cacheSet(relCacheKey, relatedPeers, 6 * 60 * 60 * 1000);
   }
 
-  // Fallback peer discovery via iTunes/Deezer artist hits when Deezer related is empty
-  const peerNames = (relatedPeers || []).slice(0, 4);
-  const pickedTaste = tasteArtists.filter((ta) => !peerNames.some((p) => normalizeText(p) === normalizeText(ta))).slice(0, 2);
+  // Filter skipped artists out of related peers & pick up to 6 diverse peers
+  const filteredPeers = (relatedPeers || []).filter((p) => !isArtistExcluded(p));
+  const shuffleLocal = (arr) => arr.slice().sort(() => Math.random() - 0.5);
+  const peerNames = shuffleLocal(filteredPeers).slice(0, 6);
+  const pickedTaste = tasteArtists
+    .filter((ta) => !peerNames.some((p) => normalizeText(p) === normalizeText(ta)))
+    .slice(0, 3);
 
   const [peerBuckets, seedArtistTracks, tasteBuckets] = await Promise.all([
-    Promise.all(peerNames.map((p) => fetchArtistCleanTracks(p, 5))),
-    seedArtist ? fetchArtistCleanTracks(seedArtist, 7) : Promise.resolve([]),
-    Promise.all(pickedTaste.map((p) => fetchArtistCleanTracks(p, 4))),
+    Promise.all(peerNames.map((p) => fetchArtistCleanTracks(p, 8))),
+    seedArtist && !isArtistExcluded(seedArtist) ? fetchArtistCleanTracks(seedArtist, 8) : Promise.resolve([]),
+    Promise.all(pickedTaste.map((p) => fetchArtistCleanTracks(p, 7))),
   ]);
 
-  // If no related peers found at all, pull a broad vibe mix from Saavn
-  let fallbackBucket = [];
-  if (!peerBuckets.flat().length && !tasteBuckets.flat().length && seedArtist) {
-    const fb = await searchSaavnRaw(`${seedArtist} songs`, 14);
-    fallbackBucket = fb.map(mapSaavnTrack).filter((t) => !isJunkHomeTrack(t));
-  }
-
-  // Round-robin interleave: Related vibe peers -> User taste picks -> Seed artist's other songs
   const seenKeys = new Set(excludedKeys);
   const seenIds = new Set(excludedIds);
   const artistCounts = new Map();
   const out = [];
 
-  const tryPush = (t, maxPerArtist = 2) => {
+  const tryPush = (t, maxPerArtist = 2, allowExcludedArtist = false) => {
     if (!t || !t.id || !t.title) return false;
     if (seenIds.has(t.id)) return false;
     if (isSameOrExcludedTitle(t.title, seenKeys)) return false;
+    if (!allowExcludedArtist && isArtistExcluded(t.artist)) return false;
     const bk = baseTitleKey(t.title);
     if (!bk) return false;
     const pa = normalizeText(primaryArtist(t.artist)) || 'unknown';
@@ -865,27 +878,56 @@ app.get('/api/related', async (req, res) => {
     return true;
   };
 
-  // Lightly shuffle inside each bucket so repeated Autoplay sessions feel fresh
-  const shuffleLocal = (arr) => arr.slice().sort(() => Math.random() - 0.5);
   const peers = peerBuckets.map(shuffleLocal);
   const tastes = tasteBuckets.map(shuffleLocal);
   const seeds = shuffleLocal(seedArtistTracks);
-  const fb = shuffleLocal(fallbackBucket);
 
-  for (let round = 0; round < 5 && out.length < 18; round++) {
+  // Round-robin interleave: related vibe peers -> user taste picks -> seed artist other hits
+  for (let round = 0; round < 6 && out.length < limit; round++) {
     for (const b of peers) {
-      if (b[round] && out.length < 18) tryPush(b[round], 2);
+      if (b[round] && out.length < limit) tryPush(b[round], 2);
     }
     for (const b of tastes) {
-      if (b[round] && out.length < 18) tryPush(b[round], 2);
+      if (b[round] && out.length < limit) tryPush(b[round], 2);
     }
-    if (round < 2 && seeds[round] && out.length < 18) {
+    if (round < 2 && seeds[round] && out.length < limit) {
       tryPush(seeds[round], 2);
     }
   }
-  for (const t of [...peers.flat(), ...tastes.flat(), ...seeds, ...fb]) {
-    if (out.length >= 18) break;
+  for (const t of [...peers.flat(), ...tastes.flat(), ...seeds]) {
+    if (out.length >= limit) break;
     tryPush(t, 2);
+  }
+
+  // 2nd-hop expansion: if queue still needs fresh songs (long listening session!),
+  // expand related artists from one of the peers or taste artists!
+  if (out.length < limit) {
+    const hopSeeds = shuffleLocal([...peerNames, ...pickedTaste]).slice(0, 2);
+    if (hopSeeds.length) {
+      const hopLists = await Promise.all(hopSeeds.map((a) => fetchDeezerRelatedArtists(a, 5)));
+      const hopNames = [...new Set(hopLists.flat())]
+        .filter((n) => !isArtistExcluded(n) && !peerNames.some((p) => normalizeText(p) === normalizeText(n)))
+        .slice(0, 4);
+      const hopBuckets = await Promise.all(hopNames.map((n) => fetchArtistCleanTracks(n, 6)));
+      for (const t of shuffleLocal(hopBuckets.flat())) {
+        if (out.length >= limit) break;
+        tryPush(t, 2);
+      }
+    }
+  }
+
+  // Final endless safety net: draw from cached diverse Indian/Indie/Punjabi/Global shelves
+  if (out.length < limit) {
+    try {
+      const trend = cacheGet('trending:in:v2');
+      let safetyPool = trend
+        ? [...(trend.indie || []), ...(trend.bollywood || []), ...(trend.punjabi || []), ...(trend.global || [])]
+        : await fetchDeezerChart(35);
+      for (const t of shuffleLocal(safetyPool)) {
+        if (out.length >= limit) break;
+        if (!isJunkHomeTrack(t)) tryPush(t, 2);
+      }
+    } catch {}
   }
 
   res.json({
