@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../core/theme/pulse_theme.dart';
 import '../../models/playlist.dart';
-import '../../models/track.dart';
 import '../../state/library_controller.dart';
 import '../../state/player_controller.dart';
 import '../widgets/add_to_playlist_sheet.dart';
@@ -177,11 +176,7 @@ class PlaylistDetailScreen extends StatelessWidget {
                         ),
                         onPressed: tracks.isEmpty
                             ? null
-                            : () {
-                                final shuffled = List<Track>.from(tracks)
-                                  ..shuffle();
-                                player.playQueue(shuffled);
-                              },
+                            : () => player.shufflePlayQueue(tracks),
                         icon: const Icon(Icons.shuffle_rounded),
                         label: const Text(
                           'Shuffle',

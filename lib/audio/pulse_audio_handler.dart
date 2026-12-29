@@ -129,6 +129,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   final Connectivity _connectivity = Connectivity();
 
   final List<Track> _queue = [];
+  List<Track> _unshuffledQueue = [];
   final List<String> _upcomingShuffleTrackIds = [];
   int _currentIndex = -1;
   bool _shuffleEnabled = false;
@@ -152,6 +153,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   Duration _lastKnownPosition = Duration.zero;
   double _sessionVolume = 1.0;
   String? _autoplayTriggeredForTrackId;
+  String? _tasteBoostedTrackId;
   Future<void> _opChain = Future<void>.value();
   Timer? _heartbeatTimer;
 
@@ -348,9 +350,16 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
 
   void _maybePrefetchAutoplay(Duration pos) {
     final track = currentTrack;
-    if (track == null || !_player.playing || !_autoplayEnabled) return;
-    if (_autoplayTriggeredForTrackId == track.id) return;
+    if (track == null || !_player.playing) return;
     final total = _player.duration ?? track.duration;
+    if (total > const Duration(seconds: 30) &&
+        pos.inMilliseconds / total.inMilliseconds > 0.45 &&
+        _tasteBoostedTrackId != track.id) {
+      _tasteBoostedTrackId = track.id;
+      unawaited(_recommendations.recordFullListen(track));
+    }
+    if (!_autoplayEnabled) return;
+    if (_autoplayTriggeredForTrackId == track.id) return;
     if (total <= const Duration(seconds: 25)) return;
     if (total - pos <= const Duration(seconds: 25)) {
       _autoplayTriggeredForTrackId = track.id;
@@ -426,8 +435,38 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }
 
   void toggleShuffle() {
+    final active = currentTrack;
     _shuffleEnabled = !_shuffleEnabled;
     _upcomingShuffleTrackIds.clear();
+
+    if (_shuffleEnabled) {
+      if (_queue.length > 1) {
+        _unshuffledQueue = List<Track>.of(_queue);
+        final rest = _queue
+            .asMap()
+            .entries
+            .where((e) => e.key != _currentIndex)
+            .map((e) => e.value)
+            .toList()
+          ..shuffle(_rng);
+        _queue
+          ..clear()
+          ..addAll([?active, ...rest]);
+        _currentIndex = active != null ? 0 : _currentIndex;
+      }
+    } else if (_unshuffledQueue.isNotEmpty) {
+      final restored = List<Track>.of(_unshuffledQueue);
+      final idx = active != null
+          ? restored.indexWhere((t) => t.id == active.id)
+          : 0;
+      _queue
+        ..clear()
+        ..addAll(restored);
+      _currentIndex = idx >= 0 ? idx : 0;
+      _unshuffledQueue = [];
+    }
+
+    _syncMediaQueue();
     _emitSnapshot();
     _broadcastState(resolving: _isResolving);
     _schedulePreloadUpcoming();
@@ -444,14 +483,65 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _schedulePreloadUpcoming();
   }
 
-  Future<void> playQueue(List<Track> tracks, {int initialIndex = 0}) async {
+  Future<void> shufflePlayQueue(List<Track> tracks) async {
     if (tracks.isEmpty) return;
-    final copy = List<Track>.of(tracks);
+    _unshuffledQueue = List<Track>.of(tracks);
+    final shuffled = List<Track>.of(tracks)..shuffle(_rng);
+    _shuffleEnabled = true;
+    _upcomingShuffleTrackIds.clear();
     _queue
       ..clear()
-      ..addAll(copy);
+      ..addAll(shuffled);
+    _currentIndex = 0;
+    _isExplicitStop = false;
+    _syncMediaQueue();
+    _emitSnapshot();
+    await _loadAndPlayIndex(0);
+    unawaited(_ensureAutoplayQueue());
+  }
+
+  /// Starts Smart Play radio from a Search result: plays ONLY the tapped song
+  /// and immediately queues different, similar-vibe songs tailored to taste
+  /// instead of playing identically-named search hits back-to-back.
+  Future<void> playTrackWithSmartRadio(Track track) async {
+    _unshuffledQueue = [];
     _upcomingShuffleTrackIds.clear();
-    _currentIndex = initialIndex.clamp(0, _queue.length - 1);
+    _queue
+      ..clear()
+      ..add(track);
+    _currentIndex = 0;
+    _isExplicitStop = false;
+    _autoplayTriggeredForTrackId = null;
+    _syncMediaQueue();
+    _emitSnapshot();
+    await _loadAndPlayIndex(0);
+    unawaited(_ensureAutoplayQueue(force: true));
+  }
+
+  Future<void> playQueue(List<Track> tracks, {int initialIndex = 0}) async {
+    if (tracks.isEmpty) return;
+    final safeIdx = initialIndex.clamp(0, tracks.length - 1);
+    _unshuffledQueue = List<Track>.of(tracks);
+    _upcomingShuffleTrackIds.clear();
+    if (_shuffleEnabled && tracks.length > 1) {
+      final first = tracks[safeIdx];
+      final rest = tracks
+          .asMap()
+          .entries
+          .where((e) => e.key != safeIdx)
+          .map((e) => e.value)
+          .toList()
+        ..shuffle(_rng);
+      _queue
+        ..clear()
+        ..addAll([first, ...rest]);
+      _currentIndex = 0;
+    } else {
+      _queue
+        ..clear()
+        ..addAll(tracks);
+      _currentIndex = safeIdx;
+    }
     _isExplicitStop = false;
     _syncMediaQueue();
     _emitSnapshot();
@@ -607,6 +697,8 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
       _errorRetryCount = 0;
       _lastKnownPosition = Duration.zero;
       _autoplayTriggeredForTrackId = null;
+      _tasteBoostedTrackId = null;
+      unawaited(_recommendations.recordPlay(track));
       _positionSubject.add(Duration.zero);
       _bufferedSubject.add(Duration.zero);
       _durationSubject.add(track.duration > Duration.zero ? track.duration : null);
@@ -819,10 +911,11 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     }
   }
 
-  Future<void> _ensureAutoplayQueue() async {
-    if (!_autoplayEnabled || _isAutoplayLoading || _queue.isEmpty) return;
+  Future<void> _ensureAutoplayQueue({bool force = false}) async {
+    if (_isAutoplayLoading || _queue.isEmpty) return;
+    if (!force && !_autoplayEnabled) return;
     final remaining = _queue.length - 1 - _currentIndex;
-    if (remaining > AppConstants.autoplayPrefetchThreshold) return;
+    if (!force && remaining > AppConstants.autoplayPrefetchThreshold) return;
 
     final seed = currentTrack ?? _queue.last;
     _isAutoplayLoading = true;
@@ -833,7 +926,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         seed: seed,
         excludeIds: _queue.map((t) => t.id).toSet(),
         excludeCanonicalKeys: _queue.map((t) => t.canonicalKey).toSet(),
-        limit: 6,
+        limit: 8,
       );
       if (recs.isNotEmpty) {
         _queue.addAll(recs);
@@ -915,17 +1008,6 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   int? _peekNextIndex() {
     if (_queue.isEmpty) return null;
     if (_repeatMode == RepeatModeOption.one) return _currentIndex;
-    if (_shuffleEnabled && _queue.length > 1) {
-      _refillShuffleLookahead();
-      if (_upcomingShuffleTrackIds.isNotEmpty) {
-        final nextId = _upcomingShuffleTrackIds.first;
-        final idx = _queue.indexWhere((t) => t.id == nextId);
-        if (idx != -1) return idx;
-      }
-      final candidates = List<int>.generate(_queue.length, (i) => i)
-        ..remove(_currentIndex);
-      return candidates[_rng.nextInt(candidates.length)];
-    }
     if (_currentIndex + 1 < _queue.length) return _currentIndex + 1;
     if (_repeatMode == RepeatModeOption.all) return 0;
     return null;
@@ -1016,6 +1098,13 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   @override
   Future<void> skipToNext() async {
     if (_queue.isEmpty) return;
+    final cur = currentTrack;
+    final pos = _player.position;
+    if (cur != null &&
+        pos > const Duration(seconds: 3) &&
+        pos < const Duration(seconds: 22)) {
+      unawaited(_recommendations.recordEarlySkip(cur));
+    }
     final nextIdx = _peekNextIndex();
     if (nextIdx != null) {
       await jumpToQueueIndex(nextIdx);

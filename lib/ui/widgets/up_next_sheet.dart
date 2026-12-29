@@ -72,6 +72,52 @@ class _UpNextSheet extends StatelessWidget {
                       ],
                     ),
                   ),
+                  // Shuffle pill toggle
+                  GestureDetector(
+                    onTap: player.toggleShuffle,
+                    child: AnimatedContainer(
+                      duration: PulseTheme.fastDuration,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: player.shuffleEnabled
+                            ? PulseTheme.accent.withValues(alpha: 0.24)
+                            : Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: player.shuffleEnabled
+                              ? PulseTheme.accent
+                              : Colors.white24,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.shuffle_rounded,
+                            size: 16,
+                            color: player.shuffleEnabled
+                                ? PulseTheme.accentSoft
+                                : Colors.white70,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Shuffle',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: player.shuffleEnabled
+                                  ? Colors.white
+                                  : Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   // Infinite Autoplay pill toggle
                   GestureDetector(
                     onTap: () =>

@@ -7,6 +7,8 @@ import '../../models/album.dart';
 import '../../models/artist.dart';
 import '../../models/track.dart';
 import '../storage/local_storage_service.dart';
+import '../stream_resolver/saavn_audio_resolver.dart';
+import '../stream_resolver/youtube_audio_resolver.dart';
 
 class SearchResults {
   const SearchResults({
@@ -22,22 +24,37 @@ class SearchResults {
   bool get isEmpty => tracks.isEmpty && artists.isEmpty && albums.isEmpty;
 }
 
-/// Primary metadata & high-res artwork service backed by Deezer's public API
-/// (no key required) with automatic iTunes Search API fallback.
+/// Multi-source metadata & high-res artwork service combining JioSaavn
+/// (best for Hindi/Punjabi/Indian/indie catalogs), iTunes Search (`country=IN`),
+/// Deezer (global high-res artwork), and optional YouTube InnerTube fallback
+/// for playlist imports so songs are never missing or mismatched.
 class MetadataService {
   MetadataService({
     required this._storage,
     http.Client? client,
+    this._saavnResolver,
+    this._youtubeResolver,
   }) : _client = client ?? http.Client();
 
   final LocalStorageService _storage;
   final http.Client _client;
+  SaavnAudioResolver? _saavnResolver;
+  YouTubeAudioResolver? _youtubeResolver;
+
+  void attachResolvers({
+    SaavnAudioResolver? saavn,
+    YouTubeAudioResolver? youtube,
+  }) {
+    _saavnResolver = saavn ?? _saavnResolver;
+    _youtubeResolver = youtube ?? _youtubeResolver;
+  }
 
   Future<SearchResults> searchAll(String query, {int limit = 15}) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const SearchResults();
 
-    final cacheKey = 'search_all:${trimmed.toLowerCase()}:$limit';
+    // v2 cache key invalidates old Deezer-only cached searches on upgraded phones.
+    final cacheKey = 'search_all_v2:${trimmed.toLowerCase()}:$limit';
     final cached = await _storage.getJsonCache(cacheKey);
     if (cached is Map<String, dynamic>) {
       return SearchResults(
@@ -56,24 +73,29 @@ class MetadataService {
       );
     }
 
-    // Query Deezer tracks, artists, and albums in parallel.
+    // Query JioSaavn, iTunes (India), and Deezer in parallel so searching
+    // "Safar" or any Indian/indie track always surfaces the real matches first.
     final results = await Future.wait([
+      _searchSaavnSafe(trimmed, limit: limit),
+      _searchItunes(trimmed, limit: limit),
       _searchDeezerTracks(trimmed, limit: limit),
       _searchDeezerArtists(trimmed, limit: 8),
       _searchDeezerAlbums(trimmed, limit: 10),
     ]);
 
-    var tracks = results[0] as List<Track>;
-    var artists = results[1] as List<Artist>;
-    var albums = results[2] as List<Album>;
+    final saavnTracks = results[0] as List<Track>;
+    final itunesRes = results[1] as SearchResults;
+    final deezerTracks = results[2] as List<Track>;
+    var artists = results[3] as List<Artist>;
+    var albums = results[4] as List<Album>;
 
-    // Fall back to iTunes Search API if Deezer returned nothing or failed.
-    if (tracks.isEmpty) {
-      final itunes = await _searchItunes(trimmed, limit: limit);
-      tracks = itunes.tracks;
-      if (albums.isEmpty) albums = itunes.albums;
-      if (artists.isEmpty) artists = itunes.artists;
-    }
+    final tracks = _mergeAndRankSearchTracks(
+      query: trimmed,
+      sources: [saavnTracks, itunesRes.tracks, deezerTracks],
+      limit: limit,
+    );
+    if (albums.isEmpty) albums = itunesRes.albums;
+    if (artists.isEmpty) artists = itunesRes.artists;
 
     final combined = SearchResults(
       tracks: tracks,
@@ -99,7 +121,7 @@ class MetadataService {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    final cacheKey = 'search_tracks:${trimmed.toLowerCase()}:$limit';
+    final cacheKey = 'search_tracks_v2:${trimmed.toLowerCase()}:$limit';
     final cached = await _storage.getJsonCache(cacheKey);
     if (cached is List) {
       return cached
@@ -108,10 +130,22 @@ class MetadataService {
           .toList();
     }
 
-    var tracks = await _searchDeezerTracks(trimmed, limit: limit);
-    if (tracks.isEmpty) {
-      tracks = (await _searchItunes(trimmed, limit: limit)).tracks;
-    }
+    final results = await Future.wait([
+      _searchSaavnSafe(trimmed, limit: limit),
+      _searchItunes(trimmed, limit: limit),
+      _searchDeezerTracks(trimmed, limit: limit),
+    ]);
+
+    final tracks = _mergeAndRankSearchTracks(
+      query: trimmed,
+      sources: [
+        results[0] as List<Track>,
+        (results[1] as SearchResults).tracks,
+        results[2] as List<Track>,
+      ],
+      limit: limit,
+    );
+
     if (tracks.isNotEmpty) {
       await _storage.setJsonCache(
         cacheKey,
@@ -120,6 +154,211 @@ class MetadataService {
       );
     }
     return tracks;
+  }
+
+  /// Accurately matches an imported playlist row across JioSaavn, iTunes (IN),
+  /// Deezer, and YouTube InnerTube using title + word-boundary artist + album
+  /// + duration scoring (never blindly picking the first search hit).
+  Future<Track?> matchImportedTrack({
+    required String title,
+    String artist = '',
+    String album = '',
+    int durationSeconds = 0,
+  }) async {
+    final cleanTitle = SaavnAudioResolver.stripSubtitleAndFeat(title).trim();
+    final primaryArtist = SaavnAudioResolver.primaryArtistName(artist).trim();
+    final target = Track(
+      id: 'import_target',
+      title: cleanTitle.isNotEmpty ? cleanTitle : title.trim(),
+      artist: artist.trim(),
+      album: album.trim(),
+      duration: Duration(seconds: durationSeconds > 0 ? durationSeconds : 0),
+    );
+    final hasKnownArtist =
+        artist.trim().isNotEmpty &&
+        artist.trim().toLowerCase() != 'unknown artist';
+
+    final primaryQuery = primaryArtist.isNotEmpty
+        ? '${target.title} $primaryArtist'.trim()
+        : target.title;
+    if (primaryQuery.isEmpty) return null;
+
+    // 1. Fast single-endpoint track search in parallel (no 3x searchAll burst!).
+    final batches = await Future.wait([
+      _searchSaavnSafe(primaryQuery, limit: 8),
+      _searchItunes(primaryQuery, limit: 8).then((r) => r.tracks),
+      _searchDeezerTracks(primaryQuery, limit: 6),
+    ]);
+
+    var candidates = <Track>[...batches[0], ...batches[1], ...batches[2]];
+    var best = _pickBestImportedMatch(
+      candidates,
+      target: target,
+      hasKnownArtist: hasKnownArtist,
+    );
+    if (best != null && best.score >= 110) {
+      return best.track;
+    }
+
+    // 2. Fallback: broader title+full-artist or title-only query on Saavn + iTunes
+    //    (handles odd CSV artist ordering like "Movie Name, Singer").
+    if (artist.trim().isNotEmpty && artist.trim() != primaryArtist) {
+      final altQuery = '${target.title} ${artist.trim()}'.trim();
+      final extra = await Future.wait([
+        _searchSaavnSafe(altQuery, limit: 6),
+        _searchItunes(altQuery, limit: 6).then((r) => r.tracks),
+      ]);
+      candidates = [...candidates, ...extra[0], ...extra[1]];
+      best = _pickBestImportedMatch(
+        candidates,
+        target: target,
+        hasKnownArtist: hasKnownArtist,
+      );
+      if (best != null && best.score >= 95) {
+        return best.track;
+      }
+    }
+
+    // 3. Final safety net: YouTube InnerTube catches indie, unreleased, OST,
+    //    and regional tracks missing from streaming catalogs.
+    final yt = _youtubeResolver;
+    if (yt != null) {
+      final ytQuery = hasKnownArtist
+          ? '${target.title} $primaryArtist audio'.trim()
+          : target.title;
+      final ytTracks = await yt.searchTracks(ytQuery, limit: 8);
+      if (ytTracks.isNotEmpty) {
+        final combined = [...candidates, ...ytTracks];
+        final ytBest = _pickBestImportedMatch(
+          combined,
+          target: target,
+          hasKnownArtist: hasKnownArtist,
+        );
+        if (ytBest != null) {
+          return ytBest.track;
+        }
+        // If user row had no artist, trust top YouTube hit.
+        if (!hasKnownArtist) return ytTracks.first;
+      }
+    }
+
+    return best?.track;
+  }
+
+  ({Track track, double score})? _pickBestImportedMatch(
+    List<Track> candidates, {
+    required Track target,
+    required bool hasKnownArtist,
+  }) {
+    if (candidates.isEmpty) return null;
+    Track? bestTrack;
+    var bestScore = double.negativeInfinity;
+
+    for (final c in candidates) {
+      final res = SaavnAudioResolver.scoreTrackMatch(
+        candidateTitleRaw: c.title,
+        candidateArtistsRaw: c.artist,
+        candidateAlbumRaw: c.album,
+        durSec: c.duration.inSeconds,
+        has320: c.source == 'saavn',
+        track: target,
+        relaxed: true,
+      );
+      // Slight preference for Saavn/iTunes studio metadata when tied.
+      var score = res.score;
+      if (c.source == 'saavn') score += 8;
+      if (c.source == 'itunes') score += 5;
+
+      if (hasKnownArtist && !res.artistMatched) {
+        // Only allow unmatched artist if title & duration match nearly identically
+        // (e.g. YouTube channel name differs from artist tag).
+        final durOk = target.duration > Duration.zero &&
+            c.duration > Duration.zero &&
+            (c.duration.inSeconds - target.duration.inSeconds).abs() <= 4;
+        if (!(durOk && score >= 50)) continue;
+      }
+      if (score < 45) continue;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestTrack = c;
+      }
+    }
+
+    if (bestTrack == null) return null;
+    return (track: bestTrack, score: bestScore);
+  }
+
+  Future<List<Track>> _searchSaavnSafe(String query, {int limit = 15}) async {
+    final saavn = _saavnResolver;
+    if (saavn == null) return const [];
+    try {
+      return await saavn.searchTracks(query, limit: limit);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<Track> _mergeAndRankSearchTracks({
+    required String query,
+    required List<List<Track>> sources,
+    required int limit,
+  }) {
+    final qNorm = SaavnAudioResolver.normalizeText(query);
+    final qTokens = qNorm.split(' ').where((t) => t.length >= 2).toSet();
+
+    final seen = <String>{};
+    final scored = <({Track track, double score})>[];
+
+    for (final list in sources) {
+      for (final track in list) {
+        final durBucket = track.duration.inSeconds ~/ 6;
+        final dedupeKey = '${track.canonicalKey}::$durBucket';
+        if (!seen.add(dedupeKey)) continue;
+
+        final titleNorm = SaavnAudioResolver.normalizeText(
+          SaavnAudioResolver.stripSubtitleAndFeat(track.title),
+        );
+        final artistNorm = SaavnAudioResolver.normalizeText(track.artist);
+        final fullNorm = '$titleNorm $artistNorm';
+
+        var score = 0.0;
+        if (titleNorm == qNorm && qNorm.isNotEmpty) {
+          score += 120;
+        } else if (titleNorm.startsWith(qNorm) && qNorm.isNotEmpty) {
+          score += 80;
+        } else if (' $titleNorm '.contains(' $qNorm ') && qNorm.isNotEmpty) {
+          score += 65;
+        } else if (artistNorm == qNorm && qNorm.isNotEmpty) {
+          score += 55;
+        }
+
+        if (qTokens.isNotEmpty) {
+          var matched = 0;
+          for (final tok in qTokens) {
+            if (' $fullNorm '.contains(' $tok ')) matched += 1;
+          }
+          score += (matched / qTokens.length) * 60;
+        }
+
+        // Slight tie-breaker preferring Saavn & iTunes India studio tracks.
+        if (track.source == 'saavn') score += 10;
+        if (track.source == 'itunes') score += 8;
+
+        // Demote alternate modifiers when user didn't search for them.
+        final titleLower = track.title.toLowerCase();
+        for (final term in const ['lofi', 'lo-fi', 'slowed', 'reverb', '8d', 'karaoke', 'cover']) {
+          if (titleLower.contains(term) && !qNorm.contains(term)) {
+            score -= 22;
+          }
+        }
+
+        scored.add((track: track, score: score));
+      }
+    }
+
+    scored.sort((a, b) => b.score.compareTo(a.score));
+    return scored.take(limit).map((e) => e.track).toList();
   }
 
   Future<List<Track>> getTrendingCharts({int limit = 20}) async {
@@ -350,9 +589,13 @@ class MetadataService {
   Future<SearchResults> _searchItunes(String query, {int limit = 15}) async {
     try {
       final uri = Uri.parse(
-        '${AppConstants.itunesBaseUrl}/search?term=${Uri.encodeQueryComponent(query)}&media=music&entity=song&limit=$limit',
+        '${AppConstants.itunesBaseUrl}/search?term=${Uri.encodeQueryComponent(query)}&media=music&entity=song&country=IN&limit=$limit',
       );
-      final response = await _client.get(uri).timeout(const Duration(seconds: 8));
+      var response = await _client.get(uri).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 429) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        response = await _client.get(uri).timeout(const Duration(seconds: 8));
+      }
       if (response.statusCode != 200) return const SearchResults();
       final json = jsonDecode(response.body) as Map<String, dynamic>;
       final items = (json['results'] as List?) ?? const [];

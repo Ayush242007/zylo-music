@@ -46,8 +46,9 @@ class ImportedTrackRow {
   final Track? preMatchedTrack;
 
   String get dedupeKey =>
-      '${title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}|'
-      '${artist.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}';
+      '${title.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '')}|'
+      '${artist.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '')}|'
+      '${durationSeconds > 0 ? (durationSeconds ~/ 5) : 0}';
 }
 
 class ParsedPlaylistImport {
@@ -75,6 +76,8 @@ class ColumnMapping {
     this.durationCol,
     this.isrcCol,
     this.urlCol,
+    this.youtubeIdCol,
+    this.artworkCol,
   });
 
   final int? titleCol;
@@ -83,6 +86,8 @@ class ColumnMapping {
   final int? durationCol;
   final int? isrcCol;
   final int? urlCol;
+  final int? youtubeIdCol;
+  final int? artworkCol;
 
   ColumnMapping copyWith({
     int? titleCol,
@@ -91,6 +96,8 @@ class ColumnMapping {
     int? durationCol,
     int? isrcCol,
     int? urlCol,
+    int? youtubeIdCol,
+    int? artworkCol,
   }) =>
       ColumnMapping(
         titleCol: titleCol ?? this.titleCol,
@@ -99,6 +106,8 @@ class ColumnMapping {
         durationCol: durationCol ?? this.durationCol,
         isrcCol: isrcCol ?? this.isrcCol,
         urlCol: urlCol ?? this.urlCol,
+        youtubeIdCol: youtubeIdCol ?? this.youtubeIdCol,
+        artworkCol: artworkCol ?? this.artworkCol,
       );
 }
 
@@ -417,12 +426,46 @@ class PlaylistIoService {
       urlCol: findCol([
         'track uri',
         'spotify url',
+        'youtube music url',
         'youtube url',
         'url',
         'uri',
         'link',
       ]),
+      youtubeIdCol: findCol([
+        'youtube id',
+        'video id',
+        'yt id',
+        'videoid',
+      ]),
+      artworkCol: findCol([
+        'image url',
+        'artwork url',
+        'thumbnail url',
+        'thumbnail',
+        'cover url',
+        'cover',
+        'artwork',
+        'image',
+      ]),
     );
+  }
+
+  static String _extractYouTubeVideoId(String rawId, String rawUrl) {
+    final trimmedId = rawId.trim();
+    if (RegExp(r'^[a-zA-Z0-9_-]{8,15}$').hasMatch(trimmedId)) {
+      return trimmedId;
+    }
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri != null) {
+      final v = uri.queryParameters['v']?.trim() ?? '';
+      if (RegExp(r'^[a-zA-Z0-9_-]{8,15}$').hasMatch(v)) return v;
+      if (uri.host.contains('youtu.be') && uri.pathSegments.isNotEmpty) {
+        final seg = uri.pathSegments.first.trim();
+        if (RegExp(r'^[a-zA-Z0-9_-]{8,15}$').hasMatch(seg)) return seg;
+      }
+    }
+    return '';
   }
 
   List<ImportedTrackRow> rowsToTracks(
@@ -446,15 +489,37 @@ class PlaylistIoService {
           : '';
       final isrc = cell(mapping.isrcCol);
       final url = cell(mapping.urlCol);
+      final rawYtId = cell(mapping.youtubeIdCol);
+      final artworkUrl = cell(mapping.artworkCol);
+      final durationSeconds =
+          _parseDurationSeconds(rawDur, isMsHeader: durHeader.contains('ms'));
+      final ytId = _extractYouTubeVideoId(rawYtId, url);
+
+      // When the file already provides a YouTube video ID (e.g. YouTube Music
+      // CSV exports like Favorite-mcwitz.csv), preserve it as a preMatchedTrack
+      // so 100% of rows import instantly with zero missing songs or wrong artists.
+      final Track? preMatched = ytId.isNotEmpty
+          ? Track(
+              id: 'yt_$ytId',
+              title: title,
+              artist: artist.isEmpty ? 'Unknown Artist' : artist,
+              album: album.isEmpty ? data.suggestedName : album,
+              artworkUrl: artworkUrl,
+              duration: Duration(seconds: durationSeconds),
+              source: 'youtube',
+              youtubeVideoId: ytId,
+            )
+          : null;
 
       out.add(
         ImportedTrackRow(
           title: title,
           artist: artist,
           album: album,
-          durationSeconds: _parseDurationSeconds(rawDur, isMsHeader: durHeader.contains('ms')),
+          durationSeconds: durationSeconds,
           isrc: isrc,
           url: url,
+          preMatchedTrack: preMatched,
         ),
       );
     }

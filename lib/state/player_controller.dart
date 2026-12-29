@@ -197,6 +197,12 @@ class PlayerController extends ChangeNotifier {
   // Controls
   Future<void> playTrack(Track track) => _handler.playTrack(track);
 
+  Future<void> playFromSearch(Track track) =>
+      _handler.playTrackWithSmartRadio(track);
+
+  Future<void> shufflePlayQueue(List<Track> tracks) =>
+      _handler.shufflePlayQueue(tracks);
+
   Future<void> playQueue(List<Track> tracks, {int initialIndex = 0}) =>
       _handler.playQueue(tracks, initialIndex: initialIndex);
 

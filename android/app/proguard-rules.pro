@@ -18,3 +18,9 @@
 -keep class com.tekartik.sqflite.** { *; }
 -keep class com.it_nomads.fluttersecurestorage.** { *; }
 -keep class dev.dint.cryptography_flutter.** { *; }
+
+# Keep NewPipeExtractor and Rhino JS interpreter classes intact
+-keep class org.schabi.newpipe.** { *; }
+-keep class org.mozilla.** { *; }
+-dontwarn org.mozilla.**
+-dontwarn org.schabi.newpipe.**

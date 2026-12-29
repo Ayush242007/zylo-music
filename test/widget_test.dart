@@ -388,6 +388,114 @@ void main() {
       }
     });
   });
+
+  group('Exact song matching & Unicode safety', () {
+    test('rejects wrong-artist Safar hijack on Saavn scoring', () {
+      const target = Track(
+        id: 'it_1770578896',
+        title: 'Safar',
+        artist: 'Bayaan & Sherazam',
+        album: 'Safar - Single',
+        duration: Duration(seconds: 217),
+        source: 'itunes',
+      );
+
+      final wrongArtist = SaavnAudioResolver.scoreTrackMatch(
+        candidateTitleRaw: 'Safar',
+        candidateArtistsRaw: 'Juss, Mixsingh',
+        candidateAlbumRaw: 'Safar',
+        durSec: 198,
+        has320: true,
+        track: target,
+        relaxed: true,
+      );
+      expect(wrongArtist.artistMatched, isFalse);
+      expect(wrongArtist.score, lessThan(40));
+
+      final rightArtist = SaavnAudioResolver.scoreTrackMatch(
+        candidateTitleRaw: 'Safar',
+        candidateArtistsRaw: 'Bayaan, Sherazam',
+        candidateAlbumRaw: 'Safar',
+        durSec: 217,
+        has320: true,
+        track: target,
+        relaxed: false,
+      );
+      expect(rightArtist.artistMatched, isTrue);
+      expect(rightArtist.score, greaterThan(200));
+
+      final lofiSameArtist = SaavnAudioResolver.scoreTrackMatch(
+        candidateTitleRaw: 'Safar (Lo-fi)',
+        candidateArtistsRaw: 'Bayaan, Sherazam',
+        candidateAlbumRaw: 'Safar (Lo-fi)',
+        durSec: 217,
+        has320: true,
+        track: target,
+        relaxed: false,
+      );
+      expect(rightArtist.score, greaterThan(lofiSameArtist.score));
+    });
+
+    test('YouTube scoring matches multi-artist Topic channel over wrong-artist Topic', () {
+      const target = Track(
+        id: 'it_1770578896',
+        title: 'Safar',
+        artist: 'Bayaan & Sherazam',
+        album: 'Safar - Single',
+        duration: Duration(seconds: 217),
+      );
+
+      final wrongScore = YouTubeAudioResolver.scoreCandidate(
+        videoTitle: 'Safar',
+        videoAuthor: 'Juss - Topic',
+        videoDuration: const Duration(seconds: 198),
+        track: target,
+        userQueryLower: 'bayaan & sherazam safar',
+      );
+      final rightScore = YouTubeAudioResolver.scoreCandidate(
+        videoTitle: 'Safar',
+        videoAuthor: 'Bayaan - Topic',
+        videoDuration: const Duration(seconds: 217),
+        track: target,
+        userQueryLower: 'bayaan & sherazam safar',
+      );
+      expect(rightScore, greaterThan(wrongScore + 150));
+    });
+
+    test('Hindi/Devanagari playlist rows produce distinct dedupeKeys', () {
+      const row1 = ImportedTrackRow(
+        title: 'सफ़र',
+        artist: 'अरिजीत सिंह',
+        durationSeconds: 366,
+      );
+      const row2 = ImportedTrackRow(
+        title: 'तेरा यार हूँ मैं',
+        artist: 'अरिजीत सिंह',
+        durationSeconds: 264,
+      );
+      expect(row1.dedupeKey, isNot(equals(row2.dedupeKey)));
+      expect(row1.dedupeKey.startsWith('|'), isFalse);
+      expect(normalizeKey('सफ़र'), isNotEmpty);
+    });
+
+    test('YouTube Music CSV preserves exact YouTube ID and Image URL for Safar & Taare', () {
+      const io = PlaylistIoService();
+      const csv = '''No.,Title,Artist,Type,Duration,Plays/Views,Subtitle (Raw),Added At (IST),YouTube ID,YouTube Music URL,Image URL
+12,Safar,Bayaan & Sherazam,song,,,Song • Bayaan & Sherazam,,zfWlGsiFDzk,https://music.youtube.com/watch?v=zfWlGsiFDzk,https://yt3.googleusercontent.com/safar=w544-h544-l90-rj
+47,Taare,Farak,video,,,Farak,,OUilrtigWGg,https://music.youtube.com/watch?v=OUilrtigWGg,https://yt3.googleusercontent.com/taare=w544-h544-l90-rj
+419,CANDY,ROSALÍA,song,,,Song • ROSALÍA,,hq6xn6kAp74,https://music.youtube.com/watch?v=hq6xn6kAp74,https://yt3.googleusercontent.com/candy=w544-h544-l90-rj
+''';
+      final parsed = io.parseFileBytes(
+        fileName: 'Favorite-mcwitz.csv',
+        bytes: Uint8List.fromList(utf8.encode(csv)),
+      );
+      expect(parsed.tracks.length, 3);
+      expect(parsed.tracks[0].preMatchedTrack?.youtubeVideoId, 'zfWlGsiFDzk');
+      expect(parsed.tracks[0].preMatchedTrack?.artworkUrl, contains('safar'));
+      expect(parsed.tracks[1].preMatchedTrack?.youtubeVideoId, 'OUilrtigWGg');
+      expect(parsed.tracks[2].preMatchedTrack?.youtubeVideoId, 'hq6xn6kAp74');
+    });
+  });
 }
 
 class _FakeAudioResolver implements AudioSourceResolver {

@@ -175,10 +175,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: _TopMatchCard(
                   track: results.tracks.first,
-                  onTap: () => player.playQueue(
-                    results.tracks,
-                    initialIndex: 0,
-                  ),
+                  onTap: () => player.playFromSearch(results.tracks.first),
                 ),
               ),
             ),
@@ -202,10 +199,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 final track = results.tracks[index];
                 return TrackTile(
                   track: track,
-                  onTap: () => player.playQueue(
-                    results.tracks,
-                    initialIndex: index,
-                  ),
+                  onTap: () => player.playFromSearch(track),
                 );
               },
             ),

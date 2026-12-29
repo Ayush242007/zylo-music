@@ -7,6 +7,12 @@ allprojects {
             }
         }
         google()
+        maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroupByRegex("com\\.github\\..*")
+            }
+        }
         mavenCentral()
     }
     buildscript {

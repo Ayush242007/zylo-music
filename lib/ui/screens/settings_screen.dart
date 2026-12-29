@@ -7,8 +7,10 @@ import '../../core/theme/pulse_theme.dart';
 import '../../models/audio_quality_settings.dart';
 import '../../services/monitoring/usage_monitor_service.dart';
 import '../../services/offline/offline_vault_service.dart';
+import '../../services/update/ota_update_service.dart';
 import '../../state/library_controller.dart';
 import '../../state/player_controller.dart';
+import '../widgets/update_dialog.dart';
 import 'admin_monitor_screen.dart';
 import 'downloads_screen.dart';
 import 'equalizer_screen.dart';
@@ -561,10 +563,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
 
+          const SizedBox(height: 22),
+          const _SectionHeader('App Updates'),
+          Builder(
+            builder: (context) {
+              final ota = context.watch<OtaUpdateService>();
+              return _SettingsCard(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      ota.hasUpdate
+                          ? Icons.system_update_rounded
+                          : Icons.verified_rounded,
+                      color: ota.hasUpdate
+                          ? PulseTheme.accent
+                          : const Color(0xFF7CE8A6),
+                    ),
+                    title: Text(
+                      ota.hasUpdate
+                          ? 'Update Ready: v${ota.availableUpdate!.version}'
+                          : 'Check for Updates',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      ota.isChecking
+                          ? 'Checking GitHub Releases…'
+                          : (ota.errorMessage ??
+                              ota.statusMessage ??
+                              'Installed: v${ota.currentVersion} • Updates install inside Zylo'),
+                      style: TextStyle(
+                        color: ota.errorMessage != null
+                            ? const Color(0xFFFF8A82)
+                            : PulseTheme.textSecondary,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    trailing: ota.isChecking
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: PulseTheme.accent,
+                            ),
+                          )
+                        : const Icon(Icons.chevron_right_rounded),
+                    onTap: ota.isChecking
+                        ? null
+                        : () async {
+                            final found = await ota.checkForUpdates(manual: true);
+                            if (found != null && context.mounted) {
+                              await showUpdateSheet(context, found);
+                            } else if (context.mounted &&
+                                ota.statusMessage != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(ota.statusMessage!)),
+                              );
+                            }
+                          },
+                  ),
+                ],
+              );
+            },
+          ),
+
           const SizedBox(height: 28),
           const Center(
             child: Text(
-              '${AppConstants.appName} Personal Player • v1.0.8\n'
+              '${AppConstants.appName} Personal Player • v${AppConstants.appVersion}\n'
               'signed by ${AppConstants.creatorSignature}',
               textAlign: TextAlign.center,
               style: TextStyle(

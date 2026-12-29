@@ -148,11 +148,13 @@ class LibraryController extends ChangeNotifier {
   // ---------------------------------------------------------------------------
 
   Future<void> toggleLike(Track track) async {
-    if (isLiked(track.id)) {
+    final wasLiked = isLiked(track.id);
+    if (wasLiked) {
       await _storage.unlikeSong(track.id);
     } else {
       await _storage.likeSong(track);
     }
+    unawaited(_recommendations.recordLike(track, liked: !wasLiked));
     _likedSongs = await _storage.getLikedSongs();
     _likedIds = _likedSongs.map((t) => t.id).toSet();
     notifyListeners();

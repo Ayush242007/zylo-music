@@ -1,0 +1,18 @@
+{
+  "name": "zylo-web",
+  "version": "1.0.10",
+  "private": true,
+  "description": "Zylo Music Player Web & iPhone Safari PWA (by ayushtarani)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "soundcloud.ts": "^0.7.4"
+  }
+}

@@ -157,7 +157,7 @@ class UsageMonitorService extends ChangeNotifier {
       'installation_id': _installationId,
       'device_model': _deviceModel,
       'os_version': _osVersion,
-      'app_version': '1.0.8',
+      'app_version': '1.0.10',
       'event_type': eventType,
       'track_id': track?.id ?? '',
       'track_title': track?.title ?? '',

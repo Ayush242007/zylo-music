@@ -31,6 +31,7 @@ class HybridAudioResolver implements AudioSourceResolver {
   final Future<ResolvedAudioStream?> Function(String trackId)? _offlineResolver;
 
   YouTubeAudioResolver get youtubeResolver => _youtube;
+  SaavnAudioResolver get saavnResolver => _saavn;
 
   @override
   Future<ResolvedAudioStream> resolveStream(
@@ -79,7 +80,8 @@ class HybridAudioResolver implements AudioSourceResolver {
       ];
       for (var i = 0; i < order.length; i++) {
         try {
-          final resolved = await order[i]().timeout(const Duration(seconds: 6));
+          final resolved =
+              await order[i]().timeout(const Duration(seconds: 12));
           if (!resolved.isExpired && resolved.uri.toString().isNotEmpty) {
             return resolved;
           }
@@ -106,7 +108,7 @@ class HybridAudioResolver implements AudioSourceResolver {
             forceRefresh: forceRefresh,
             attempt: attempt,
           )
-          .timeout(const Duration(seconds: 6))
+          .timeout(const Duration(seconds: 12))
           .then((resolved) {
             if (!completer.isCompleted &&
                 !resolved.isExpired &&
@@ -163,11 +165,11 @@ class HybridAudioResolver implements AudioSourceResolver {
           }
         });
 
-    // If primary hasn't answered in 750ms, hedge with YouTube in parallel.
+    // If primary hasn't answered in 750ms, hedge with YouTube/NewPipe in parallel.
     hedgeTimer = Timer(const Duration(milliseconds: 750), tryStartYouTube);
 
     try {
-      return await completer.future.timeout(const Duration(seconds: 8));
+      return await completer.future.timeout(const Duration(seconds: 14));
     } catch (e) {
       debugPrint('[ZyloAudio] All sources failed for "${track.title}": $e');
       // Never expose internal source names or exception classes to the UI.

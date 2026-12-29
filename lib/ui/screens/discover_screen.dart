@@ -166,17 +166,33 @@ class DiscoverScreen extends StatelessWidget {
                   ),
                 ),
                 if (lib.moodTracks.isNotEmpty)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: PulseTheme.accent,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(22),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'Shuffle Play',
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.white.withValues(alpha: 0.12),
+                          foregroundColor: PulseTheme.accentSoft,
+                        ),
+                        onPressed: () =>
+                            player.shufflePlayQueue(lib.moodTracks),
+                        icon: const Icon(Icons.shuffle_rounded, size: 20),
                       ),
-                    ),
-                    onPressed: () => player.playQueue(lib.moodTracks),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                    label: const Text('Play'),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PulseTheme.accent,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(22),
+                          ),
+                        ),
+                        onPressed: () => player.playQueue(lib.moodTracks),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                        label: const Text('Play'),
+                      ),
+                    ],
                   ),
               ],
             ),

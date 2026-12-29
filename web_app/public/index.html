@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0b0b10" id="themeColorMeta" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Zylo" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="description" content="Zylo — Personal Apple Music-inspired streaming player for iPhone Safari & Web by ayushtarani." />
+  <title>Zylo Music</title>
+  <link rel="manifest" href="/manifest.webmanifest?v=7" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
+  <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- iOS Add to Home Screen Tip -->
+    <div id="iosHint" class="ios-hint hidden">
+      <span>Install Zylo on iPhone: tap <strong>Share</strong> → <strong>Add to Home Screen</strong></span>
+      <button id="dismissIosHint" class="ios-hint-close" aria-label="Dismiss tip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <!-- Main Scrollable Viewport -->
+    <main id="mainView" class="main-view">
+      <!-- HOME -->
+      <section id="tab-home" class="tab-panel active">
+        <header class="page-header">
+          <div>
+            <h1>Listen Now</h1>
+            <p class="subtitle">Created for you • by ayushtarani</p>
+          </div>
+          <button class="icon-btn" id="openSettingsBtn" aria-label="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </header>
+
+        <div id="jumpBackSection" class="section hidden">
+          <h2 class="section-title">Jump Back In</h2>
+          <div class="carousel-wrap">
+            <button class="carousel-arrow prev" data-target="jumpBackList" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <div id="jumpBackList" class="carousel"></div>
+            <button class="carousel-arrow next" data-target="jumpBackList" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">Trending in India</h2>
+          <div class="carousel-wrap">
+            <button class="carousel-arrow prev" data-target="homeBollywood" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <div id="homeBollywood" class="carousel"><div class="skeleton-row"></div></div>
+            <button class="carousel-arrow next" data-target="homeBollywood" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">Punjabi Hits</h2>
+          <div class="carousel-wrap">
+            <button class="carousel-arrow prev" data-target="homePunjabi" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <div id="homePunjabi" class="carousel"><div class="skeleton-row"></div></div>
+            <button class="carousel-arrow next" data-target="homePunjabi" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">Global Top Picks</h2>
+          <div class="carousel-wrap">
+            <button class="carousel-arrow prev" data-target="homeGlobal" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <div id="homeGlobal" class="carousel"><div class="skeleton-row"></div></div>
+            <button class="carousel-arrow next" data-target="homeGlobal" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">Late Night Indie</h2>
+          <div class="carousel-wrap">
+            <button class="carousel-arrow prev" data-target="homeIndie" aria-label="Scroll left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <div id="homeIndie" class="carousel"><div class="skeleton-row"></div></div>
+            <button class="carousel-arrow next" data-target="homeIndie" aria-label="Scroll right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></button>
+          </div>
+        </div>
+      </section>
+
+      <!-- DISCOVER -->
+      <section id="tab-discover" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Discover</h1>
+            <p class="subtitle">Moods, genres &amp; fresh tracks</p>
+          </div>
+        </header>
+        <div id="moodChips" class="mood-grid"></div>
+        <div id="discoverResults" class="section hidden">
+          <div class="section-row">
+            <h2 id="discoverTitle" class="section-title">Results</h2>
+            <div class="inline-action-group">
+              <button id="shuffleDiscoverAll" class="pill-btn icon-pill" aria-label="Shuffle Discover results">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+                <span>Shuffle</span>
+              </button>
+              <button id="playDiscoverAll" class="pill-btn accent icon-pill">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 5.5c0-1.12 1.22-1.8 2.18-1.22l10.2 6.4c.92.57.92 1.87 0 2.44l-10.2 6.4c-.96.58-2.18-.1-2.18-1.22V5.5z"/></svg>
+                <span>Play All</span>
+              </button>
+            </div>
+          </div>
+          <div id="discoverTracks" class="track-list"></div>
+        </div>
+      </section>
+
+      <!-- LIBRARY -->
+      <section id="tab-library" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Library</h1>
+            <p class="subtitle">Saved on this device</p>
+          </div>
+          <div class="header-actions">
+            <label class="pill-btn file-label" for="importFileInput">Import CSV</label>
+            <button class="icon-btn small-info-btn" id="csvHelpBtn" aria-label="CSV import help" title="CSV format help">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.7-2.5 2.2-2.5 3.8"/><circle cx="12" cy="17.2" r="0.9" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <input id="importFileInput" type="file" accept=".csv,.txt,.m3u,.m3u8,.json" hidden />
+            <button class="pill-btn accent" id="newPlaylistBtn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span>Playlist</span>
+            </button>
+          </div>
+        </header>
+
+        <div id="libraryHome">
+          <div class="library-cards">
+            <button class="lib-card" id="openLikedBtn">
+              <span class="lib-icon liked">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 20.3c-.3 0-.6-.1-.8-.3l-6.6-6.2a4.9 4.9 0 0 1 0-7.1 5.2 5.2 0 0 1 7.2 0l.2.2.2-.2a5.2 5.2 0 0 1 7.2 0 4.9 4.9 0 0 1 0 7.1l-6.6 6.2c-.2.2-.5.3-.8.3z"/></svg>
+              </span>
+              <span class="lib-meta"><strong>Liked Songs</strong><small id="likedCount">0 songs</small></span>
+            </button>
+            <button class="lib-card" id="openRecentBtn">
+              <span class="lib-icon recent">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+              </span>
+              <span class="lib-meta"><strong>Recently Played</strong><small id="recentCount">0 songs</small></span>
+            </button>
+          </div>
+
+          <div class="section">
+            <h2 class="section-title">Playlists</h2>
+            <div id="playlistsList" class="playlist-list"></div>
+          </div>
+        </div>
+
+        <div id="playlistDetail" class="hidden">
+          <div class="detail-bar">
+            <button id="backToLibraryBtn" class="pill-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <span>Library</span>
+            </button>
+            <div class="detail-actions">
+              <button id="deletePlaylistBtn" class="pill-btn danger hidden">Delete</button>
+            </div>
+          </div>
+          <h2 id="detailTitle" class="detail-title"></h2>
+          <p id="detailSub" class="subtitle"></p>
+          <div class="detail-play-row">
+            <button id="playPlaylistAllBtn" class="detail-big-btn accent">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 5.5c0-1.12 1.22-1.8 2.18-1.22l10.2 6.4c.92.57.92 1.87 0 2.44l-10.2 6.4c-.96.58-2.18-.1-2.18-1.22V5.5z"/></svg>
+              <span>Play</span>
+            </button>
+            <button id="shufflePlaylistAllBtn" class="detail-big-btn secondary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+              <span>Shuffle</span>
+            </button>
+          </div>
+          <div id="detailTracks" class="track-list"></div>
+        </div>
+      </section>
+
+      <!-- SEARCH -->
+      <section id="tab-search" class="tab-panel">
+        <header class="page-header">
+          <div>
+            <h1>Search</h1>
+            <p class="subtitle">Songs, artists &amp; albums</p>
+          </div>
+        </header>
+        <div class="search-bar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <input id="searchInput" type="search" placeholder="Search Safar, Taare, Arijit…" autocomplete="off" enterkeyhint="search" />
+          <button id="clearSearchBtn" class="hidden" aria-label="Clear">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="searchEmptyState" class="search-empty-state">
+          <h3 class="search-empty-heading">Popular Searches</h3>
+          <div id="searchChips" class="search-chips"></div>
+          <p class="search-tip">Tip: Long-press any song (or tap <strong>•••</strong>) to Play Next, Add to Queue, or Save to a Playlist.</p>
+        </div>
+        <div id="searchStatus" class="search-status"></div>
+        <div id="searchResults" class="track-list"></div>
+      </section>
+    </main>
+
+    <!-- Floating Mini Player -->
+    <div id="miniPlayer" class="mini-player hidden" role="button" tabindex="0" aria-label="Open Now Playing">
+      <img id="miniArt" class="mini-art" src="/icon-192.png" referrerpolicy="no-referrer" draggable="false" alt="" />
+      <div class="mini-meta">
+        <div id="miniTitle" class="mini-title">Not Playing</div>
+        <div id="miniArtist" class="mini-artist">—</div>
+      </div>
+      <button id="miniPlayBtn" class="mini-btn" aria-label="Play or pause">
+        <span id="miniPlayIcon" class="svg-slot"></span>
+      </button>
+      <button id="miniNextBtn" class="mini-btn" aria-label="Next track">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.4 12.85c.62-.38.62-1.32 0-1.7L4.5 6.29C3.84 5.88 3 6.36 3 7.14v9.72c0 .78.84 1.26 1.5.85l7.9-4.86z"/><path d="M20.4 12.85c.62-.38.62-1.32 0-1.7l-7.9-4.86c-.66-.41-1.5.07-1.5.85v9.72c0 .78.84 1.26 1.5.85l7.9-4.86z"/></svg>
+      </button>
+      <div id="miniProgress" class="mini-progress"></div>
+    </div>
+
+    <!-- Floating Frosted Tab Bar -->
+    <nav class="tab-bar" aria-label="Primary navigation">
+      <button class="tab-item active" data-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="tab-item" data-tab="discover">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>
+        <span>Discover</span>
+      </button>
+      <button class="tab-item" data-tab="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Library</span>
+      </button>
+      <button class="tab-item" data-tab="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <span>Search</span>
+      </button>
+    </nav>
+
+    <!-- Ultra-lightweight dual-layer GPU ambient backdrop (opacity crossfade morph) -->
+    <div id="npBgLayer" class="np-bg-layer hidden" aria-hidden="true">
+      <div id="npAmbient" class="np-ambient is-active"></div>
+      <div id="npAmbientB" class="np-ambient"></div>
+      <div class="np-ambient-scrim"></div>
+    </div>
+
+    <!-- Full-Screen Apple Music Now Playing Sheet -->
+    <div id="nowPlayingSheet" class="now-playing hidden" aria-hidden="true">
+      <div class="np-inner">
+        <div id="npTopBar" class="np-top">
+          <button id="npBackBtn" class="np-circle-btn" aria-label="Back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <button id="npCloseBtn" class="np-handle-btn" aria-label="Close player">
+            <span class="np-grabber"></span>
+          </button>
+          <button id="npSaveTopBtn" class="np-circle-btn" aria-label="Add to playlist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
+
+        <!-- Artwork / Lyrics / Queue (strict flex:1 1 0%; min-height:0 so controls NEVER clip!) -->
+        <div id="npArtView" class="np-art-view">
+          <img id="npArt" class="np-art" src="/icon-192.png" referrerpolicy="no-referrer" draggable="false" alt="Album Art" />
+        </div>
+
+        <div id="npLyricsView" class="np-lyrics-view hidden"></div>
+
+        <div id="npQueueView" class="np-queue-view hidden">
+          <div class="queue-header">
+            <span>Playing Next</span>
+            <div class="inline-action-group">
+              <button id="npQueueShuffleBtn" class="pill-btn small icon-pill" aria-label="Shuffle queue">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+                <span>Shuffle</span>
+              </button>
+              <button id="npAutoplayToggle" class="pill-btn small icon-pill">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18.18 8a3.8 3.8 0 1 1 0 8c-2.9 0-4.4-4-6.18-4s-3.28 4-6.18 4a3.8 3.8 0 1 1 0-8c2.9 0 4.4 4 6.18 4s3.28-4 6.18-4z"/></svg>
+                <span>Autoplay</span>
+              </button>
+            </div>
+          </div>
+          <div id="npQueueList" class="track-list"></div>
+        </div>
+
+        <!-- Track Info -->
+        <div class="np-info">
+          <div class="np-text">
+            <div id="npTitle" class="np-title">—</div>
+            <div id="npArtist" class="np-artist">—</div>
+          </div>
+          <button id="npLikeBtn" class="np-like-btn" aria-label="Like song"></button>
+        </div>
+
+        <!-- Subtle Error Status (buffering spinner lives directly inside Play/Pause button!) -->
+        <div id="npStatus" class="np-status hidden"></div>
+
+        <!-- Direct GPU-driven Apple Music Scrubber (glow + thumb grow on touch/seek) -->
+        <div class="np-scrubber">
+          <div id="scrubberWrap" class="scrubber-wrap" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+            <div id="scrubberTrack" class="scrubber-track">
+              <div id="scrubberGlow" class="scrubber-glow"></div>
+              <div id="scrubberFill" class="scrubber-fill"></div>
+            </div>
+            <div id="scrubberThumb" class="scrubber-thumb" aria-hidden="true"></div>
+          </div>
+          <div class="np-times">
+            <span id="npCurrentTime">0:00</span>
+            <span id="npRemainingTime">-0:00</span>
+          </div>
+        </div>
+
+        <!-- Primary Controls (Pure Crisp White SF-Style SVGs) -->
+        <div class="np-controls">
+          <button id="npShuffleBtn" class="np-sub-btn" aria-label="Shuffle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+          </button>
+          <button id="npPrevBtn" class="np-transport-btn" aria-label="Previous">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11.6 11.15c-.62.38-.62 1.32 0 1.7l7.9 4.86c.66.41 1.5-.07 1.5-.85V7.14c0-.78-.84-1.26-1.5-.85l-7.9 4.86z"/><path d="M3.6 11.15c-.62.38-.62 1.32 0 1.7l7.9 4.86c.66.41 1.5-.07 1.5-.85V7.14c0-.78-.84-1.26-1.5-.85l-7.9 4.86z"/></svg>
+          </button>
+          <button id="npPlayBtn" class="np-play-btn" aria-label="Play or pause"></button>
+          <button id="npNextBtn" class="np-transport-btn" aria-label="Next">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.4 12.85c.62-.38.62-1.32 0-1.7L4.5 6.29C3.84 5.88 3 6.36 3 7.14v9.72c0 .78.84 1.26 1.5.85l7.9-4.86z"/><path d="M20.4 12.85c.62-.38.62-1.32 0-1.7l-7.9-4.86c-.66-.41-1.5.07-1.5.85v9.72c0 .78.84 1.26 1.5.85l7.9-4.86z"/></svg>
+          </button>
+          <button id="npRepeatBtn" class="np-sub-btn" aria-label="Repeat"></button>
+        </div>
+
+        <!-- Volume Control (shown on desktop / non-iOS devices) -->
+        <div id="npVolumeRow" class="np-volume-row hidden">
+          <button id="npMuteBtn" class="vol-icon-btn" aria-label="Mute or unmute"></button>
+          <div id="volumeWrap" class="scrubber-wrap vol-wrap" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" tabindex="0">
+            <div id="volumeTrack" class="scrubber-track vol-track">
+              <div id="volumeFill" class="scrubber-fill vol-fill"></div>
+            </div>
+          </div>
+          <svg class="vol-hi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        </div>
+
+        <!-- Bottom Apple Music Mode Bar (Borderless Icon Buttons) -->
+        <div class="np-bottom-bar">
+          <button id="npLyricsToggle" class="np-mode-btn" aria-label="Lyrics">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z"/><path d="M9.6 10.6c0-.95.55-1.65 1.35-1.9m3.6 1.9c0-.95.55-1.65 1.35-1.9"/><circle cx="9.75" cy="11.15" r="0.9" fill="currentColor" stroke="none"/><circle cx="14.7" cy="11.15" r="0.9" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button id="npAddToPlaylistBtn" class="np-mode-btn" aria-label="Save to playlist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+          </button>
+          <button id="npQueueToggle" class="np-mode-btn" aria-label="Queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="17.5" x2="20" y2="17.5"/><circle cx="4.8" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- iOS Bottom Sheet: Add to Playlist -->
+    <div id="playlistSheet" class="sheet-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="plSheetTitle">
+      <div class="bottom-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-head">
+          <h3 id="plSheetTitle">Add to Playlist</h3>
+          <button id="closePlaylistSheet" class="sheet-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="plSheetPreview" class="sheet-track-preview hidden"></div>
+        <div class="sheet-new-row">
+          <input id="plSheetNewInput" type="text" placeholder="New playlist name…" maxlength="60" autocomplete="off" />
+          <button id="plSheetCreateBtn" class="pill-btn accent">Create</button>
+        </div>
+        <div id="plSheetList" class="sheet-list"></div>
+      </div>
+    </div>
+
+    <!-- iOS Bottom Sheet: Confirm Action -->
+    <div id="confirmSheet" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+      <div class="bottom-sheet action-sheet">
+        <div class="sheet-grabber"></div>
+        <h3 id="confirmTitle" class="action-title">Are you sure?</h3>
+        <p id="confirmMessage" class="action-msg"></p>
+        <button id="confirmYesBtn" class="sheet-action-btn destructive">Delete</button>
+        <button id="confirmNoBtn" class="sheet-action-btn cancel">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Floating Long-Press Icon Popup (pops from tapped song with scale+fade) -->
+    <div id="trackMenuSheet" class="track-popup-overlay hidden" role="dialog" aria-modal="true" aria-label="Song actions">
+      <div id="trackPopupCard" class="track-popup">
+        <div id="trackMenuPreview" class="popup-track-preview"></div>
+        <div class="popup-icon-grid" role="group" aria-label="Quick actions">
+          <button id="tmPlayNowBtn" class="popup-icon-btn" style="--i:0" aria-label="Play Now">
+            <span class="popup-icon-circle primary">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7.4 5.5c0-1.12 1.22-1.8 2.18-1.22l10.2 6.4c.92.57.92 1.87 0 2.44l-10.2 6.4c-.96.58-2.18-.1-2.18-1.22V5.5z"/></svg>
+            </span>
+            <span class="popup-icon-label">Play Now</span>
+          </button>
+          <button id="tmPlayNextBtn" class="popup-icon-btn" style="--i:1" aria-label="Play Next">
+            <span class="popup-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13"/><path d="M12 6l6 6-6 6"/><line x1="20" y1="6" x2="20" y2="18"/></svg>
+            </span>
+            <span class="popup-icon-label">Play Next</span>
+          </button>
+          <button id="tmAddQueueBtn" class="popup-icon-btn" style="--i:2" aria-label="Add to Queue">
+            <span class="popup-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6.5" x2="20" y2="6.5"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="17.5" x2="14.5" y2="17.5"/><path d="M18 14.5v6M15 17.5h6"/><circle cx="4.8" cy="6.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="4.8" cy="17.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+            </span>
+            <span class="popup-icon-label">Queue</span>
+          </button>
+          <button id="tmAddPlaylistBtn" class="popup-icon-btn" style="--i:3" aria-label="Add to Playlist">
+            <span class="popup-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+            </span>
+            <span class="popup-icon-label">Playlist</span>
+          </button>
+          <button id="tmToggleLikeBtn" class="popup-icon-btn" style="--i:4" aria-label="Like">
+            <span id="tmLikeIcon" class="popup-icon-circle tm-icon-slot"></span>
+            <span id="tmLikeLabel" class="popup-icon-label">Like</span>
+          </button>
+          <button id="tmShareBtn" class="popup-icon-btn" style="--i:5" aria-label="Share">
+            <span class="popup-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>
+            </span>
+            <span class="popup-icon-label">Share</span>
+          </button>
+          <button id="tmRemoveBtn" class="popup-icon-btn destructive hidden" style="--i:6" aria-label="Remove">
+            <span class="popup-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            </span>
+            <span class="popup-icon-label">Remove</span>
+          </button>
+        </div>
+        <span id="trackPopupCaret" class="popup-caret" aria-hidden="true"></span>
+      </div>
+    </div>
+
+    <!-- iOS Bottom Sheet: CSV Import Help -->
+    <div id="csvHelpSheet" class="sheet-overlay hidden" role="dialog" aria-modal="true" aria-label="CSV Import Help">
+      <div class="bottom-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-head">
+          <h3>Import Playlist Help</h3>
+          <button id="closeCsvHelpBtn" class="sheet-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <p class="action-msg" style="text-align:left;margin-bottom:10px">Import playlists exported from Spotify (Exportify/TuneMyMusic), YouTube Music, Apple Music, or Zylo backups.</p>
+        <div class="csv-help-list">
+          <div><strong>Supported formats:</strong> <code>.csv</code>, <code>.txt</code>, <code>.m3u</code>, <code>.m3u8</code>, <code>.json</code></div>
+          <div><strong>Required column:</strong> <code>Title</code> (or <code>Track Name</code> / <code>Song</code>)</div>
+          <div><strong>Optional columns:</strong> <code>Artist</code>, <code>Duration</code>, <code>Image URL</code>, <code>YouTube ID</code></div>
+        </div>
+        <button id="csvHelpChooseBtn" class="pill-btn accent full">Choose File to Import</button>
+      </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="sheet-overlay hidden" role="dialog" aria-modal="true">
+      <div class="bottom-sheet settings-sheet">
+        <div class="sheet-grabber"></div>
+        <div class="sheet-head">
+          <h3>Settings</h3>
+          <button id="closeSettingsBtn" class="sheet-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <strong>Audio Quality</strong>
+            <small>High Quality (320k AAC) or Data Saver (96k)</small>
+          </div>
+          <select id="qualitySelect" class="select-input">
+            <option value="high">High Quality</option>
+            <option value="saver">Data Saver</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <strong>Preload Next 2 Songs</strong>
+            <small>Pre-resolves upcoming track URLs in memory</small>
+          </div>
+          <input id="preloadToggle" type="checkbox" class="toggle" checked />
+        </div>
+        <div class="setting-row">
+          <div>
+            <strong>Smart Autoplay</strong>
+            <small>Learns from your likes, listens &amp; skips to queue matching vibes</small>
+          </div>
+          <input id="autoplayToggle" type="checkbox" class="toggle" checked />
+        </div>
+        <div class="shortcut-hint">
+          <strong>Keyboard Shortcuts (Desktop)</strong>
+          <small>Space Play/Pause • ←/→ Seek ±10s • Shift+←/→ Track • ↑/↓ Volume • M Mute • L Lyrics • Q Queue</small>
+        </div>
+        <button id="clearCacheBtn" class="pill-btn danger full">Clear Cached Library &amp; History</button>
+        <p class="signature">Zylo Music Web • v1.0.20<br/>signed by <strong>ayushtarani</strong></p>
+      </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Single Primary Audio Element -->
+    <audio id="audioPlayer" playsinline preload="auto"></audio>
+  </div>
+  <script src="/app.js?v=12"></script>
+</body>
+</html>

@@ -23,7 +23,9 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'Zylo';
+  static const String appVersion = '1.1.0';
   static const String creatorSignature = 'ayushtarani';
+  static const String githubRepo = 'Ayush242007/zylo-music';
   static const String lrclibUserAgent =
       'ZyloPersonalPlayer/1.0 (by ayushtarani)';
   static const String audioStreamUserAgent =
@@ -44,6 +46,9 @@ class AppConstants {
   static const String prefMonitoringConsentAccepted =
       'zylo_monitoring_consent_accepted';
   static const String prefPreloadNextSongs = 'zylo_preload_next_songs';
+  static const String prefSkippedUpdateVersion = 'zylo_skipped_update_version';
+  static const String prefTasteProfileJson = 'zylo_taste_profile_v1';
+  static const String prefShuffleEnabled = 'zylo_shuffle_enabled';
 
   // Cache TTLs
   static const Duration metadataCacheTtl = Duration(hours: 24);

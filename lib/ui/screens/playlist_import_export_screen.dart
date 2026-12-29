@@ -184,10 +184,15 @@ class _PlaylistImportExportScreenState
       Track? matched = row.preMatchedTrack;
       if (matched == null) {
         try {
-          final q = '${row.title} ${row.artist}'.trim();
-          final res = await metadata.searchAll(q, limit: 5);
-          if (res.tracks.isNotEmpty) {
-            matched = res.tracks.first;
+          matched = await metadata.matchImportedTrack(
+            title: row.title,
+            artist: row.artist,
+            album: row.album,
+            durationSeconds: row.durationSeconds,
+          );
+          // Gentle pacing avoids rate-limiting public APIs on large playlists.
+          if (i + 1 < rows.length) {
+            await Future<void>.delayed(const Duration(milliseconds: 45));
           }
         } catch (_) {}
       }

@@ -23,6 +23,7 @@ import 'services/storage/local_storage_service.dart';
 import 'services/stream_resolver/audio_source_resolver.dart';
 import 'services/stream_resolver/hybrid_audio_resolver.dart';
 import 'services/stream_resolver/preload_cache_service.dart';
+import 'services/update/ota_update_service.dart';
 import 'state/library_controller.dart';
 import 'state/player_controller.dart';
 import 'ui/screens/access_paused_screen.dart';
@@ -30,6 +31,7 @@ import 'ui/screens/admin_monitor_screen.dart';
 import 'ui/screens/consent_screen.dart';
 import 'ui/screens/main_shell.dart';
 import 'ui/screens/now_playing_screen.dart';
+import 'ui/widgets/update_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +111,10 @@ Future<void> main() async {
 
   final streamResolver = HybridAudioResolver(
     offlineResolver: vault.resolveOfflineStream,
+  );
+  metadata.attachResolvers(
+    saavn: streamResolver.saavnResolver,
+    youtube: streamResolver.youtubeResolver,
   );
   final preloadCache = PreloadCacheService(resolver: streamResolver);
   await preloadCache.init();
@@ -199,9 +205,25 @@ Future<void> main() async {
     }
   });
 
+  final otaUpdateService = OtaUpdateService();
+  unawaited(otaUpdateService.init());
+
   unawaited(
     libraryController.initialize().then((_) {
       audioHandler.updateQualitySettings(libraryController.qualitySettings);
+    }),
+  );
+
+  // Silent non-blocking update check against GitHub Releases (no tokens/passwords needed)
+  unawaited(
+    Future<void>.delayed(const Duration(seconds: 3)).then((_) async {
+      final update = await otaUpdateService.checkForUpdates(manual: false);
+      if (update != null) {
+        final ctx = ZyloApp.navKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          await showUpdateSheet(ctx, update);
+        }
+      }
     }),
   );
 
@@ -213,6 +235,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: vault),
         ChangeNotifierProvider.value(value: monitor),
         ChangeNotifierProvider.value(value: equalizer),
+        ChangeNotifierProvider.value(value: otaUpdateService),
         Provider<MetadataService>.value(value: metadata),
         Provider<AudioSourceResolver>.value(value: streamResolver),
       ],

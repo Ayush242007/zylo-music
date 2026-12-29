@@ -20,14 +20,16 @@ String formatRemainingDuration(Duration position, Duration? total) {
   return '-${formatDuration(remaining)}';
 }
 
-/// Normalizes text for matching/deduplication across APIs.
+/// Normalizes text for matching/deduplication across APIs (Unicode-safe for Hindi/Punjabi/etc.).
 String normalizeKey(String value) {
   return value
       .toLowerCase()
-      .replaceAll(RegExp(r'\(feat\.?[^)]*\)'), '')
-      .replaceAll(RegExp(r'\[feat\.?[^\]]*\]'), '')
-      .replaceAll(RegExp(r'feat\.?.*$'), '')
-      .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+      .replaceAll('&amp;', 'and')
+      .replaceAll('&', 'and')
+      .replaceAll(RegExp(r'\((feat|ft)\.?[^)]*\)'), '')
+      .replaceAll(RegExp(r'\[(feat|ft)\.?[^\]]*\]'), '')
+      .replaceAll(RegExp(r'\b(feat|ft)\.?.*$'), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
@@ -11,25 +12,24 @@ import '../../models/audio_quality_settings.dart';
 import '../../models/track.dart';
 import 'audio_source_resolver.dart';
 
-/// Safe, resilient YouTube audio-only resolver.
+/// Safe, resilient YouTube (+ SoundCloud) audio-only resolver.
 ///
 /// Key fixes:
-/// - **Bypasses `youtube_explode_dart` `search_list.dart` `toDateTime()` crash**
-///   (`FormatException: Invalid radix-10 number (at character 1) St...` caused by
-///   3-word upload strings such as `"Streamed live recently"` / `"Started ..."`)
-///   by searching YouTube InnerTube `/youtubei/v1/search` directly using
-///   `int.tryParse` exclusively.
-/// - **High Quality:** strongly prefers official label / Topic / Official Audio
-///   tracks over music videos and prioritizes `itag 251` (Opus/WebM, 48 kHz VBR)
-///   over `itag 140` (128 kbps AAC) on Android (keeps MP4/AAC on iOS).
-/// - **Data Saver:** selects the lowest reliable audio-only bitrate stream.
-/// - **Silent fallback:** skips HTTP 403/410/404/5xx/empty URLs and cycles
-///   across multiple InnerTube clients and ranked candidate videos.
-/// - **Never exposes raw errors to UI:** logs full details with `debugPrint`.
+/// - **Primary on Android: Native `NewPipeExtractor v0.27.2` (`zylo/newpipe`)**
+///   solving late-2026 YouTube player/JS challenges right on the user's device
+///   IP (with automatic YouTube search fallback when a YouTube Music Art Track
+///   ID is unplayable, plus SoundCloud fallback!).
+/// - **Fallback: `youtube_explode_dart`** for non-Android or backup attempts.
+/// - **Safe InnerTube search:** bypasses `youtube_explode_dart` `search_list.dart`
+///   `toDateTime()` crash (`FormatException: St...`) using `int.tryParse` only.
+/// - **High Quality:** prefers official label / Topic / Official Audio tracks
+///   and prioritizes `itag 251` (Opus/WebM, 48 kHz VBR) over `itag 140`.
 class YouTubeAudioResolver implements AudioSourceResolver {
   YouTubeAudioResolver({YoutubeExplode? client, http.Client? httpClient})
       : _yt = client ?? YoutubeExplode(),
         _http = httpClient ?? http.Client();
+
+  static const MethodChannel _newPipeChannel = MethodChannel('zylo/newpipe');
 
   final YoutubeExplode _yt;
   final http.Client _http;
@@ -93,6 +93,16 @@ class YouTubeAudioResolver implements AudioSourceResolver {
     'reaction',
     'parody',
     'chipmunk',
+    'lofi',
+    'lo-fi',
+    'lo fi',
+    'remix',
+    'female version',
+    'male version',
+    'reprise',
+    'unplugged',
+    'acoustic',
+    'sad version',
   ];
 
   /// Safely parses duration strings like `3:45` or `1:02:10` without throwing.
@@ -149,6 +159,20 @@ class YouTubeAudioResolver implements AudioSourceResolver {
       final cached = _streamCache[cacheKey];
       if (cached != null && !cached.isExpired) {
         return cached;
+      }
+    }
+
+    // 1. On Android, use native NewPipeExtractor v0.27.2 first (handles YouTube
+    //    Art Track fallbacks and SoundCloud backup directly on device IP).
+    if (Platform.isAndroid) {
+      final viaNewPipe = await _resolveViaNewPipe(
+        track,
+        isHighQuality: isHighQuality,
+        skipExactId: attempt.isOdd,
+      );
+      if (viaNewPipe != null) {
+        _streamCache[cacheKey] = viaNewPipe;
+        return viaNewPipe;
       }
     }
 
@@ -245,28 +269,184 @@ class YouTubeAudioResolver implements AudioSourceResolver {
     throw StateError('No playable audio stream');
   }
 
+  Future<ResolvedAudioStream?> _resolveViaNewPipe(
+    Track track, {
+    required bool isHighQuality,
+    bool skipExactId = false,
+  }) async {
+    // 1. Try exact videoId first when present (fastest if video is playable).
+    final exactId = track.youtubeVideoId?.trim() ?? '';
+    if (!skipExactId && exactId.isNotEmpty) {
+      try {
+        final raw = await _newPipeChannel
+            .invokeMapMethod<String, dynamic>('resolveYouTubeVideo', {
+              'videoId': exactId,
+              'highQuality': isHighQuality,
+            })
+            .timeout(const Duration(seconds: 7));
+        final parsed = _mapNewPipeResult(raw);
+        if (parsed != null) return parsed;
+      } catch (e) {
+        debugPrint('[ZyloNewPipe] exactId($exactId) skipped: $e');
+      }
+    }
+
+    // 2. Search regular YouTube (solves YouTube Music Art Track IDs like
+    //    zfWlGsiFDzk "Safar" -> 09Urt8CSQAA "Bayaan | Sherazam - Safar").
+    final cleanTitle = _cleanSearchTitle(track.title);
+    final primaryArtist = _primaryArtist(track.artist);
+    final query = primaryArtist.isNotEmpty
+        ? '$cleanTitle $primaryArtist'.trim()
+        : cleanTitle;
+    if (query.isEmpty) return null;
+
+    try {
+      final raw = await _newPipeChannel
+          .invokeMapMethod<String, dynamic>('searchAndResolve', {
+            'service': 'youtube',
+            'query': query,
+            'title': track.title,
+            'artist': track.artist,
+            'durationSeconds': track.duration.inSeconds,
+            'highQuality': isHighQuality,
+          })
+          .timeout(const Duration(seconds: 10));
+      final parsed = _mapNewPipeResult(raw);
+      if (parsed != null) return parsed;
+    } catch (e) {
+      debugPrint('[ZyloNewPipe] YT search("$query") skipped: $e');
+    }
+
+    // 3. Final free backup: SoundCloud via NewPipeExtractor!
+    try {
+      final raw = await _newPipeChannel
+          .invokeMapMethod<String, dynamic>('searchAndResolve', {
+            'service': 'soundcloud',
+            'query': query,
+            'title': track.title,
+            'artist': track.artist,
+            'durationSeconds': track.duration.inSeconds,
+            'highQuality': isHighQuality,
+          })
+          .timeout(const Duration(seconds: 8));
+      final parsed = _mapNewPipeResult(raw);
+      if (parsed != null) return parsed;
+    } catch (e) {
+      debugPrint('[ZyloNewPipe] SoundCloud search("$query") skipped: $e');
+    }
+
+    return null;
+  }
+
+  ResolvedAudioStream? _mapNewPipeResult(Map<String, dynamic>? raw) {
+    if (raw == null) return null;
+    final urlStr = (raw['url'] ?? '').toString().trim();
+    if (urlStr.isEmpty) return null;
+    final uri = Uri.tryParse(urlStr);
+    if (uri == null) return null;
+    final kbps = safeInt(raw['bitrateKbps'], fallback: 128);
+    final codec = (raw['codec'] ?? 'AAC').toString();
+    final mime = (raw['mimeType'] ?? 'audio/mp4').toString();
+    final videoId = (raw['videoId'] ?? '').toString();
+    final source = (raw['sourceLabel'] ?? 'np_yt').toString();
+    return ResolvedAudioStream(
+      uri: uri,
+      videoId: videoId,
+      bitrateKbps: kbps > 0 ? kbps : 128,
+      codec: codec,
+      mimeType: mime,
+      resolvedAt: DateTime.now(),
+      expiresAt: _extractExpiry(uri),
+      headers: const {},
+      sourceLabel: source,
+    );
+  }
+
   /// Safe InnerTube `/youtubei/v1/search` bypassing `youtube_explode_dart`'s
   /// crashing `toDateTime()` parser, with guarded fallback to `_yt.search`.
   Future<List<String>> _searchAndRankVideos(Track track) async {
-    final query = '${track.artist} ${track.title} official audio'.trim();
-    final items = await _safeInnerTubeSearch(query);
+    final cleanTitle = _cleanSearchTitle(track.title);
+    final primaryArtist = _primaryArtist(track.artist);
+    final primaryQuery = primaryArtist.isNotEmpty
+        ? '$cleanTitle $primaryArtist official audio'.trim()
+        : '$cleanTitle official audio'.trim();
+    var items = await _safeInnerTubeSearch(primaryQuery);
+
+    // If niche/indie track returned few hits with "official audio", try broader query.
+    if (items.length < 3 && primaryArtist.isNotEmpty) {
+      final fallbackQuery = '$cleanTitle $primaryArtist'.trim();
+      final extra = await _safeInnerTubeSearch(fallbackQuery);
+      final seen = items.map((e) => e.id).toSet();
+      items = [
+        ...items,
+        ...extra.where((e) => seen.add(e.id)),
+      ];
+    }
 
     final results = items.isNotEmpty
         ? items
-        : await _guardedExplodeSearch(query);
+        : await _guardedExplodeSearch(primaryQuery);
 
     if (results.isEmpty) return const [];
 
-    final userQueryLower = '${track.artist} ${track.title}'.toLowerCase();
+    final userQueryLower =
+        '${track.artist} ${track.title} ${track.album}'.toLowerCase();
     final candidates = <_ScoredVideo>[];
 
-    for (final v in results.take(15)) {
+    for (final v in results.take(18)) {
       if (v.isLive || v.id.isEmpty) continue;
-      candidates.add(_ScoredVideo(v.id, _scoreCandidate(v, track, userQueryLower)));
+      final s = scoreCandidate(
+        videoTitle: v.title,
+        videoAuthor: v.author,
+        videoDuration: v.duration,
+        track: track,
+        userQueryLower: userQueryLower,
+      );
+      candidates.add(_ScoredVideo(v.id, s));
     }
 
     candidates.sort((a, b) => b.score.compareTo(a.score));
-    return candidates.take(4).map((c) => c.videoId).toList();
+    // Avoid picking a completely wrong-artist video if top score is deeply negative.
+    final positive = candidates.where((c) => c.score >= -10).toList();
+    final pool = positive.isNotEmpty ? positive : candidates;
+    return pool.take(4).map((c) => c.videoId).toList();
+  }
+
+  /// Searches YouTube InnerTube safely for tracks (used as final fallback in
+  /// Playlist Import so niche/regional/indie songs are almost never missed).
+  Future<List<Track>> searchTracks(String query, {int limit = 10}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    try {
+      final items = await _safeInnerTubeSearch(trimmed);
+      final tracks = <Track>[];
+      for (final v in items) {
+        if (v.isLive || v.id.isEmpty) continue;
+        final dur = v.duration;
+        if (dur != null && (dur.inSeconds < 30 || dur.inSeconds > 900)) {
+          continue;
+        }
+        final cleanTitle = _cleanVideoTitle(v.title);
+        final author = v.author.replaceAll(' - Topic', '').trim();
+        tracks.add(
+          Track(
+            id: 'yt_${v.id}',
+            title: cleanTitle.isEmpty ? v.title : cleanTitle,
+            artist: author.isEmpty ? 'Unknown Artist' : author,
+            album: 'YouTube Music',
+            artworkUrl: v.artworkUrl,
+            duration: dur ?? Duration.zero,
+            source: 'youtube',
+            youtubeVideoId: v.id,
+          ),
+        );
+        if (tracks.length >= limit) break;
+      }
+      return tracks;
+    } catch (e) {
+      debugPrint('[ZyloYT] searchTracks failed for "$trimmed": $e');
+      return const [];
+    }
   }
 
   Future<List<_SafeSearchItem>> _safeInnerTubeSearch(String query) async {
@@ -576,62 +756,140 @@ class YouTubeAudioResolver implements AudioSourceResolver {
     }
   }
 
-  double _scoreCandidate(
-    _SafeSearchItem video,
-    Track track,
-    String userQueryLower,
-  ) {
-    final titleLower = video.title.toLowerCase();
-    final authorLower = video.author.toLowerCase();
-    final artistLower = track.artist.toLowerCase();
-    final trackLower = track.title.toLowerCase();
+  static String _norm(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll('&amp;', 'and')
+        .replaceAll('&', 'and')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static bool _containsWholePhrase(String haystack, String needle) {
+    if (haystack.isEmpty || needle.isEmpty) return false;
+    return ' $haystack '.contains(' $needle ');
+  }
+
+  static String _cleanSearchTitle(String raw) {
+    return raw
+        .replaceAll(
+          RegExp(r'\s*\([^)]*(feat|ft|from|ost|original motion picture|version|remaster|single|edit)[^)]*\)',
+              caseSensitive: false),
+          '',
+        )
+        .replaceAll(
+          RegExp(r'\s*\[[^\]]*(feat|ft|from|ost|original motion picture|version|remaster|single|edit)[^\]]*\]',
+              caseSensitive: false),
+          '',
+        )
+        .trim();
+  }
+
+  static List<String> _artistTokens(String raw) {
+    final trimmed = raw.trim().toLowerCase();
+    if (trimmed.isEmpty || trimmed == 'unknown artist') return const [];
+    return raw
+        .split(RegExp(r'[,&/;]|\bfeat\.?\b|\bft\.?\b|\band\b|\bx\b', caseSensitive: false))
+        .map(_norm)
+        .where((t) => t.length >= 2)
+        .toSet()
+        .toList();
+  }
+
+  static String _primaryArtist(String raw) {
+    final tokens = _artistTokens(raw);
+    return tokens.isNotEmpty ? tokens.first : raw.trim();
+  }
+
+  /// Exposed for unit testing multi-artist and duration-aware scoring.
+  static double scoreCandidate({
+    required String videoTitle,
+    required String videoAuthor,
+    required Duration? videoDuration,
+    required Track track,
+    required String userQueryLower,
+  }) {
+    final titleLower = videoTitle.toLowerCase();
+    final authorLower = videoAuthor.toLowerCase();
+    final titleNorm = _norm(_cleanSearchTitle(videoTitle));
+    final authorNorm = _norm(videoAuthor.replaceAll('- Topic', ''));
+    final trackTitleNorm = _norm(_cleanSearchTitle(track.title));
+    final albumNorm = _norm(_cleanSearchTitle(track.album));
+    final artistTokens = _artistTokens(track.artist);
 
     var score = 0.0;
-    if (titleLower.contains(trackLower)) score += 25;
-    if (authorLower.contains(artistLower) || titleLower.contains(artistLower)) {
+    if (trackTitleNorm.isNotEmpty) {
+      if (titleNorm == trackTitleNorm) {
+        score += 55;
+      } else if (_containsWholePhrase(titleNorm, trackTitleNorm)) {
+        score += 40;
+      } else {
+        score -= 50;
+      }
+    }
+
+    var artistMatched = false;
+    var matchedArtistCount = 0;
+    for (final token in artistTokens) {
+      if (_containsWholePhrase(authorNorm, token) ||
+          _containsWholePhrase(titleNorm, token)) {
+        artistMatched = true;
+        matchedArtistCount += 1;
+      }
+    }
+
+    if (artistMatched) {
+      score += 65 + (matchedArtistCount > 1 ? 15 : 0);
+    } else if (artistTokens.isNotEmpty) {
+      // Never let another artist's "- Topic" upload beat the real track!
+      score -= 95;
+    }
+
+    if (albumNorm.length >= 3 && _containsWholePhrase(titleNorm, albumNorm)) {
       score += 20;
     }
 
-    // Strongly prefer official label / Topic / Official Audio over music videos.
+    // Prefer official label / Topic / Official Audio over music videos.
     if (authorLower.endsWith('- topic') || authorLower.contains('topic')) {
-      score += 65;
+      score += artistMatched ? 65 : 5;
     }
-    if (titleLower.contains('official audio')) score += 50;
-    if (titleLower.contains('provided to youtube')) score += 45;
+    if (titleLower.contains('official audio')) score += artistMatched ? 45 : 10;
+    if (titleLower.contains('provided to youtube')) {
+      score += artistMatched ? 40 : 5;
+    }
     if (authorLower.contains('official') || authorLower.contains('vevo')) {
-      score += 20;
+      score += artistMatched ? 20 : 0;
     }
     if (titleLower.contains('official lyric') ||
         titleLower.contains('lyric video')) {
-      score += 12;
+      score += 10;
     }
     if (titleLower.contains('music video') ||
         titleLower.contains('official video')) {
       score -= 8; // Prefer studio audio over videos with intros/outros.
     }
 
-    final videoDuration = video.duration;
     if (videoDuration != null && track.duration > Duration.zero) {
-      final diffSec =
-          (videoDuration.inSeconds - track.duration.inSeconds).abs();
+      final diffSec = (videoDuration.inSeconds - track.duration.inSeconds).abs();
       if (diffSec <= 2) {
         score += 65;
       } else if (diffSec <= 5) {
         score += 50;
       } else if (diffSec <= 12) {
         score += 20;
-      } else if (diffSec <= 30) {
-        score -= 10;
+      } else if (diffSec <= 25) {
+        score -= 15;
       } else if (diffSec > 60) {
-        score -= 70;
+        score -= 80;
       } else {
-        score -= 35;
+        score -= 40;
       }
     }
 
     for (final term in _unwantedModifiers) {
       if (titleLower.contains(term) && !userQueryLower.contains(term)) {
-        score -= 60;
+        score -= 70;
       }
     }
     return score;
