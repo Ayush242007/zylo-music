@@ -2219,6 +2219,19 @@
       }, 220);
     };
 
+    listEl.addEventListener('touchstart', (e) => {
+      if (e.target.closest('.drag-handle')) {
+        e.stopPropagation();
+      }
+    }, { passive: true });
+
+    listEl.addEventListener('touchmove', (e) => {
+      if (isQueueDragging || e.target.closest('.drag-handle')) {
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+
     listEl.addEventListener('pointerdown', (e) => {
       const handle = e.target.closest('.drag-handle');
       if (!handle || e.button > 0) return;
@@ -2228,6 +2241,7 @@
       if (realIdx === currentIndex) return;
 
       e.preventDefault();
+      e.stopPropagation();
       try { handle.setPointerCapture(e.pointerId); } catch {}
 
       const scroller = getScrollContainer();
@@ -2967,7 +2981,8 @@
   let dragRaf = 0;
 
   function canStartSheetDrag(target) {
-    if (target.closest('#scrubberWrap') || target.closest('#volumeWrap')) return false;
+    if (isQueueDragging) return false;
+    if (target.closest('#scrubberWrap, #volumeWrap, .drag-handle, .is-dragging')) return false;
     const lyricsEl = target.closest('#npLyricsView');
     if (lyricsEl && lyricsEl.scrollTop > 4) return false;
     const queueEl = target.closest('#npQueueView');
@@ -2986,6 +3001,19 @@
   }, { passive: true });
 
   npSheet.addEventListener('touchmove', (e) => {
+    if (isQueueDragging) {
+      if (isDraggingSheet) {
+        if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = 0; }
+        npSheet.classList.remove('dragging');
+        npBgLayer.classList.remove('dragging');
+        npSheet.style.transform = 'translate3d(0, 0, 0)';
+        npBgLayer.style.opacity = '1';
+      }
+      isDraggingSheet = false;
+      dragStartTime = 0;
+      dragDy = 0;
+      return;
+    }
     if (!dragStartTime || e.touches.length !== 1) return;
     const dy = e.touches[0].clientY - dragStartY;
     const dx = Math.abs(e.touches[0].clientX - dragStartX);
