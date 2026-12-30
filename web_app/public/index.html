@@ -268,6 +268,9 @@
         <!-- Artwork / Lyrics / Queue (strict flex:1 1 0%; min-height:0 so controls NEVER clip!) -->
         <div id="npArtView" class="np-art-view">
           <img id="npArt" class="np-art" src="/icon-192.png" referrerpolicy="no-referrer" draggable="false" alt="Album Art" />
+          <div id="ytEmbedBox" class="yt-embed-box hidden">
+            <div id="ytEmbedPlayer"></div>
+          </div>
         </div>
 
         <div id="npLyricsView" class="np-lyrics-view hidden"></div>
@@ -496,7 +499,7 @@
           <small>Space Play/Pause • ←/→ Seek ±10s • Shift+←/→ Track • ↑/↓ Volume • M Mute • L Lyrics • Q Queue</small>
         </div>
         <button id="clearCacheBtn" class="pill-btn danger full">Clear Cached Library &amp; History</button>
-        <p class="signature">Zylo Music Web • v1.0.28<br/>signed by <strong>ayushtarani</strong></p>
+        <p class="signature">Zylo Music Web • v1.0.29<br/>signed by <strong>ayushtarani</strong></p>
       </div>
     </div>
 
@@ -507,6 +510,6 @@
     <audio id="audioPlayer" playsinline webkit-playsinline preload="auto"></audio>
     <audio id="audioPlayerStandby" playsinline webkit-playsinline preload="auto"></audio>
   </div>
-  <script src="/app.js?v=20"></script>
+  <script src="/app.js?v=21"></script>
 </body>
 </html>

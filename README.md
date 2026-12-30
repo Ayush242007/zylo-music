@@ -3,9 +3,9 @@
 [![Author](https://img.shields.io/badge/Author-ayushtarani-fa2d48?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ayush242007)
 [![Version](https://img.shields.io/badge/Version-v1.2.1%2B14-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
 [![Platform](https://img.shields.io/badge/Android%20%7C%20iOS%20IPA-7.0%2B%20%7C%2015%2B-3ddc84?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Ayush242007/zylo-music/releases/latest)
-[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v1.0.28-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
+[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v1.0.29-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
 
-> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.2.1+14`), iOS IPA (built automatically via GitHub Actions macOS), and iPhone Safari Web PWA (`web_app/`, `v1.0.28`).
+> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.2.1+14`), iOS IPA (built automatically via GitHub Actions macOS), and iPhone Safari Web PWA (`web_app/`, `v1.0.29`).
 
 ## Download & Auto-Update
 
@@ -13,7 +13,7 @@
 - **iPhone Safari / Web PWA:** **[https://zylo-music.cloud.run](https://zylo-music.cloud.run)** *(Tap Share → Add to Home Screen)*
 - **In-App Updates:** Starting with **v1.1.0+12**, Zylo checks GitHub Releases automatically on launch (and via **Settings → App Updates → Check for Updates**). Whenever a newer release APK is published on GitHub, users see an **Update Available** sheet right inside the app, download with live progress, and install **in-place** without losing playlists, likes, or listening taste!
 
-## What's New in v1.2.1+14 (Web v1.0.28)
+## What's New in v1.2.1+14 (Web v1.0.29)
 
 - **Exact Original Song Matching (fixes `"Safar"` & alternate versions):** Hard-rejects unrequested `Female Version` / `Cover` / `Slowed` / `Remix` / `Reprise` / `Lofi` / `>25s` duration mismatches across Saavn, YouTube/NewPipe, and Web. Tracks with a known `youtubeVideoId` now prioritize YouTube/NewPipe first so fuzzy Saavn matches can never hijack imported playlist songs. Removed dead `saavn.sumit.co` mirror.
 - **Resilient Offline Downloads (3-attempt retry + Range chunking):** Automatically retries failed playlist downloads up to 3 times switching between sources (`Saavn ↔ YouTube`), adds proper browser `User-Agent`, rejects `.m3u8`/HTML stubs, supports 512 KB `Range` chunked downloads for throttled/403 streams, and verifies minimum audio size.

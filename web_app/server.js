@@ -35,6 +35,8 @@ const UNWANTED_MODIFIERS = [
   'ringtone', 'lofi', 'lo-fi', 'lo fi', 'remix', 'sped up', 'speed up',
   'nightcore', 'tribute', 'mashup', 'bgm', 'female version', 'male version',
   'reprise', 'unplugged', 'acoustic', 'sad version', 'down pitched',
+  'downpitched', 'flip', 'vocals only', 'acapella', 'percussion',
+  're-upload', 'reupload', 'slowed version',
 ];
 
 const ALLOWED_PROXY_SUFFIXES = [
@@ -497,8 +499,14 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
 
     for (const cand of ranked.slice(0, 5)) {
       if (cand.durSec < 50) continue;
-      if (knownArtist && !cand.artistMatched && cand.score < 80) continue;
-      if (cand.score < 15) continue;
+      if (knownArtist && !cand.artistMatched) continue;
+      if (cand.score < 60) continue;
+      // If we don't know target duration yet, reject wildly suspicious fan uploads (> 50s off)
+      if (!duration && cand.durSec > 260) {
+        const up = String(cand.track.user?.username || '').toLowerCase();
+        const pArt = primaryArtist(artist).toLowerCase();
+        if (!pArt || !up.includes(pArt)) continue;
+      }
 
       const artUrl = extractSoundCloudArt(cand.track);
       const hls = await sc.util.streamLink(cand.track.permalink_url, 'hls').catch(() => null);
@@ -532,6 +540,105 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
     console.warn('[ZyloWeb] SoundCloud fallback error:', e.message);
   }
   return null;
+}
+
+function parseYtDuration(raw) {
+  const parts = String(raw || '').trim().split(':').map((p) => Number(p));
+  if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return parts[0] || 0;
+}
+
+function collectVideoRenderers(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (node.videoRenderer && node.videoRenderer.videoId) {
+    out.push(node.videoRenderer);
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectVideoRenderers(item, out);
+  } else {
+    for (const k of Object.keys(node)) collectVideoRenderers(node[k], out);
+  }
+  return out;
+}
+
+async function resolveYouTubeEmbed({ title, artist, album, duration }) {
+  try {
+    const cleanTitle = stripSubtitle(title);
+    const pArtist = primaryArtist(artist);
+    const knownArtist = hasKnownArtist(artist);
+    const q = pArtist ? `${cleanTitle} ${pArtist}`.trim() : cleanTitle;
+    if (!q) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    let data;
+    try {
+      const resp = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: 'en', gl: 'IN' } },
+          query: q,
+        }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      data = await resp.json();
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const renderers = collectVideoRenderers(data).slice(0, 14);
+    if (!renderers.length) return null;
+
+    const ranked = renderers.map((v) => {
+      const vTitle = v.title?.runs?.map((r) => r.text).join('') || '';
+      const vChannel = v.ownerText?.runs?.[0]?.text || '';
+      const durSec = parseYtDuration(v.lengthText?.simpleText || '');
+      const s = scoreTrackMatch({
+        candTitle: vTitle,
+        candArtists: `${vChannel} ${vTitle}`,
+        candAlbum: '',
+        durSec,
+        has320: false,
+        targetTitle: title,
+        targetArtist: artist,
+        targetAlbum: album,
+        targetDur: duration,
+        relaxed: true,
+      });
+      let bonus = 0;
+      const chLow = vChannel.toLowerCase();
+      const tLow = vTitle.toLowerCase();
+      if (chLow.includes('topic')) bonus += 45;
+      if (pArtist && chLow.includes(pArtist.toLowerCase())) bonus += 40;
+      if (tLow.includes('official audio') || tLow.includes('official song')) bonus += 28;
+      if (tLow.includes('lyrics')) bonus += 16;
+      if (durSec > 0 && duration > 0 && Math.abs(durSec - duration) <= 5) bonus += 35;
+      if (durSec < 60 || durSec > 600) bonus -= 200;
+      return { videoId: v.videoId, title: vTitle, channel: vChannel, durSec, score: s.score + bonus, artistMatched: s.artistMatched };
+    }).sort((a, b) => b.score - a.score);
+
+    const best = ranked.find((r) => r.videoId && r.durSec >= 60 && r.score >= 30 && (!knownArtist || r.artistMatched));
+    if (!best) return null;
+
+    return {
+      url: `yt:${best.videoId}`,
+      videoId: best.videoId,
+      duration: best.durSec,
+      artworkUrl: `https://i.ytimg.com/vi/${best.videoId}/hqdefault.jpg`,
+      isHls: false,
+      isEmbed: true,
+      bitrateKbps: 160,
+      source: 'youtube_embed',
+    };
+  } catch (e) {
+    console.warn('[ZyloWeb] YouTube embed fallback error:', e.message);
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -959,6 +1066,9 @@ app.get('/api/stream', async (req, res) => {
   }
   if (!stream && title) {
     stream = await resolveSoundCloud({ title, artist, album, duration });
+  }
+  if (!stream && title) {
+    stream = await resolveYouTubeEmbed({ title, artist, album, duration });
   }
 
   if (!stream) {

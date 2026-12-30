@@ -875,11 +875,176 @@
     maybeEnsureAutoplay({ force: true, showToast: true });
   }
 
+  // ---------------------------------------------------------------------------
+  // Official YouTube IFrame Fallback (for originals missing from Saavn/SoundCloud,
+  // e.g. "Safar" by Bayaan & Sherazam — uses user's own IP, zero bot block!).
+  // ---------------------------------------------------------------------------
+  let ytApiPromise = null;
+  let ytPlayer = null;
+  let ytActive = false;
+  let ytPlaying = false;
+  let ytPollTimer = 0;
+  let ytCurrentVideoId = '';
+
+  function ensureYtApi() {
+    if (window.YT && typeof window.YT.Player === 'function') return Promise.resolve();
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise((resolve) => {
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        if (typeof prev === 'function') try { prev(); } catch {}
+        resolve();
+      };
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      document.head.appendChild(tag);
+      setTimeout(resolve, 6000);
+    });
+    return ytApiPromise;
+  }
+
+  function showYtEmbedUI(visible) {
+    const box = $('ytEmbedBox');
+    const art = $('npArt');
+    if (box) box.classList.toggle('hidden', !visible);
+    if (art) art.classList.toggle('hidden', visible);
+  }
+
+  function stopYtPoll() {
+    if (ytPollTimer) {
+      clearInterval(ytPollTimer);
+      ytPollTimer = 0;
+    }
+  }
+
+  function ytStop() {
+    stopYtPoll();
+    ytActive = false;
+    ytPlaying = false;
+    ytCurrentVideoId = '';
+    showYtEmbedUI(false);
+    try {
+      if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+        ytPlayer.pauseVideo();
+      }
+    } catch {}
+  }
+
+  function startYtPoll(track) {
+    stopYtPoll();
+    ytPollTimer = setInterval(() => {
+      if (!ytActive || !ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
+      try {
+        const pos = Number(ytPlayer.getCurrentTime()) || 0;
+        const dur = Number(ytPlayer.getDuration()) || track?.duration || 0;
+        if (pos > 0) lastKnownPos = pos;
+        if (dur > 0 && !isScrubbing && Date.now() > seekIgnoreUntil) {
+          const pct = Math.min(100, Math.max(0, (pos / dur) * 100));
+          miniProgress.style.transform = `scaleX(${pct / 100})`;
+          setScrubberPercent(pct);
+          $('npCurrentTime').textContent = fmtTime(pos);
+          $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, dur - pos))}`;
+        }
+        if (!isScrubbing && document.visibilityState === 'visible') {
+          syncLyricsHighlight(pos);
+        }
+        if (dur > 35 && dur - pos < 45) {
+          maybeEnsureAutoplay();
+          schedulePreloadNext2();
+        }
+      } catch {}
+    }, 300);
+  }
+
+  async function ytPlayVideo(videoId, track, { autoplay = true } = {}) {
+    cancelAutoMix();
+    try { audio.pause(); } catch {}
+    destroyHls();
+    ytActive = true;
+    ytCurrentVideoId = videoId;
+    showYtEmbedUI(true);
+    setBuffering(true);
+    clearStatus();
+
+    await ensureYtApi();
+    if (!ytActive || ytCurrentVideoId !== videoId) return;
+    if (!(window.YT && typeof window.YT.Player === 'function')) {
+      setBuffering(false);
+      setStatusError("Couldn't load this track. Tap Next to skip.");
+      return;
+    }
+
+    const onStateChange = (event) => {
+      if (!ytActive) return;
+      const st = event?.data;
+      if (st === window.YT.PlayerState.PLAYING) {
+        ytPlaying = true;
+        setBuffering(false);
+        clearStatus();
+        setPlayIconState(true);
+        startYtPoll(track);
+        recordRecent(track);
+      } else if (st === window.YT.PlayerState.PAUSED) {
+        ytPlaying = false;
+        setBuffering(false);
+        setPlayIconState(false);
+      } else if (st === window.YT.PlayerState.BUFFERING) {
+        setBuffering(true);
+      } else if (st === window.YT.PlayerState.ENDED) {
+        ytPlaying = false;
+        stopYtPoll();
+        nextTrack({ forcePlay: true, fromEnded: true });
+      }
+    };
+
+    if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
+      try {
+        if (autoplay) ytPlayer.loadVideoById({ videoId, startSeconds: 0 });
+        else ytPlayer.cueVideoById({ videoId, startSeconds: 0 });
+        startYtPoll(track);
+        return;
+      } catch {}
+    }
+
+    ytPlayer = new window.YT.Player('ytEmbedPlayer', {
+      videoId,
+      width: '100%',
+      height: '100%',
+      playerVars: {
+        autoplay: autoplay ? 1 : 0,
+        playsinline: 1,
+        controls: 1,
+        rel: 0,
+        modestbranding: 1,
+        origin: location.origin,
+      },
+      events: {
+        onReady: (e) => {
+          if (!ytActive || ytCurrentVideoId !== videoId) return;
+          setBuffering(false);
+          if (autoplay) {
+            try { e.target.playVideo(); } catch {}
+          }
+          startYtPoll(track);
+        },
+        onStateChange,
+        onError: () => {
+          if (!ytActive) return;
+          setBuffering(false);
+          setPlayIconState(false);
+          setStatusError("Couldn't play this track. Tap Next to skip.");
+        },
+      },
+    });
+  }
+
   async function loadCurrentTrack({ autoplay = true, fromEnded = false } = {}) {
     const track = queue[currentIndex];
     if (!track) return;
     const gen = ++loadGen;
     cancelAutoMix();
+    ytStop();
     clearResumeWatchdog();
     retriedTrackId = '';
     tasteBoostedTrackId = '';
@@ -899,6 +1064,12 @@
     // Grab cached stream SYNCHRONOUSLY before any await so iOS lock-screen `ended`
     // swaps src + calls play() in the exact same tick without dropping AVAudioSession!
     const cachedStream = getFreshCachedStream(track);
+
+    if (cachedStream?.isEmbed && cachedStream.videoId) {
+      await ytPlayVideo(cachedStream.videoId, track, { autoplay });
+      schedulePreloadNext2();
+      return;
+    }
 
     if (cachedStream) {
       try {
@@ -942,6 +1113,11 @@
       if (gen !== loadGen) return;
       if (stream.artworkUrl && isPlaceholderArt(track.artworkUrl)) {
         persistKnownArtwork(track, stream.artworkUrl, stream.album || '');
+      }
+      if (stream.isEmbed && stream.videoId) {
+        await ytPlayVideo(stream.videoId, track, { autoplay });
+        schedulePreloadNext2();
+        return;
       }
       attachStreamSource(stream, { callLoad: !fromEnded });
       updateMediaSession(track);
@@ -1202,12 +1378,12 @@
   }
 
   function prepareStandbyForMix() {
-    if (isCrossfading || document.visibilityState !== 'visible') return;
+    if (ytActive || isCrossfading || document.visibilityState !== 'visible') return;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return;
     const nextT = queue[currentIndex + 1];
     if (!nextT || mixPreparedTrackId === nextT.id) return;
     const cached = getFreshCachedStream(nextT);
-    if (!cached || cached.isHls) return; // Keep native HLS single-deck for safety
+    if (!cached || cached.isHls || cached.isEmbed) return; // Keep HLS & YT embed single-deck for safety
 
     const standby = ensureStandbyBound();
     mixPreparedTrackId = nextT.id;
@@ -1358,6 +1534,11 @@
 
   function resumePlayback() {
     if (!queue.length) return;
+    if (ytActive && ytPlayer && typeof ytPlayer.playVideo === 'function') {
+      try { ytPlayer.playVideo(); } catch {}
+      setPlayIconState(true);
+      return;
+    }
     const resumePos = Math.max(0, audio.currentTime || lastKnownPos || 0);
     const pauseDuration = pausedAt ? Date.now() - pausedAt : 0;
 
@@ -1399,6 +1580,17 @@
 
   function togglePlayPause() {
     if (!queue.length) return;
+    if (ytActive && ytPlayer) {
+      if (ytPlaying) {
+        try { ytPlayer.pauseVideo(); } catch {}
+        ytPlaying = false;
+        setPlayIconState(false);
+      } else {
+        try { ytPlayer.playVideo(); } catch {}
+        setPlayIconState(true);
+      }
+      return;
+    }
     if (audio.paused) {
       resumePlayback();
     } else {
@@ -1414,14 +1606,19 @@
     if (!queue.length) return;
     cancelAutoMix();
     const prevTrack = queue[currentIndex];
-    const prevDur = audio.duration || prevTrack?.duration || 0;
-    const isEarlyManualSkip = !fromEnded && prevTrack && audio.currentTime > 2 &&
-      (audio.currentTime < 30 || (prevDur > 40 && audio.currentTime / prevDur < 0.4));
+    const curPos = ytActive ? lastKnownPos : audio.currentTime;
+    const prevDur = (ytActive ? (ytPlayer?.getDuration?.() || 0) : audio.duration) || prevTrack?.duration || 0;
+    const isEarlyManualSkip = !fromEnded && prevTrack && curPos > 2 &&
+      (curPos < 30 || (prevDur > 40 && curPos / prevDur < 0.4));
     if (isEarlyManualSkip) {
       adaptQueueOnSkip(prevTrack);
     }
-    const wasPlaying = forcePlay || (!audio.paused && !audio.ended);
+    const wasPlaying = forcePlay || (ytActive ? ytPlaying : (!audio.paused && !audio.ended));
     if (repeat === 'one' && fromEnded) {
+      if (ytActive && ytPlayer) {
+        try { ytPlayer.seekTo(0, true); ytPlayer.playVideo(); } catch {}
+        return;
+      }
       try {
         audio.currentTime = 0;
         audio.play().catch(() => recoverStreamAtPosition(0));
@@ -1451,21 +1648,32 @@
 
   function prevTrack() {
     if (!queue.length) return;
-    if (audio.currentTime > 3) {
-      audio.currentTime = 0;
+    const curPos = ytActive ? lastKnownPos : audio.currentTime;
+    if (curPos > 3) {
+      if (ytActive && ytPlayer) {
+        try { ytPlayer.seekTo(0, true); } catch {}
+      } else {
+        audio.currentTime = 0;
+      }
       return;
     }
-    const wasPlaying = !audio.paused && !audio.ended;
+    const wasPlaying = ytActive ? ytPlaying : (!audio.paused && !audio.ended);
     currentIndex = currentIndex > 0 ? currentIndex - 1 : (repeat === 'all' ? queue.length - 1 : 0);
     loadCurrentTrack({ autoplay: wasPlaying });
   }
 
   function seekBy(deltaSec) {
-    const dur = audio.duration || queue[currentIndex]?.duration || 0;
+    const dur = (ytActive ? (ytPlayer?.getDuration?.() || 0) : audio.duration) || queue[currentIndex]?.duration || 0;
     if (!dur) return;
-    const target = Math.min(dur, Math.max(0, (audio.currentTime || 0) + deltaSec));
+    const curPos = ytActive ? lastKnownPos : (audio.currentTime || 0);
+    const target = Math.min(dur, Math.max(0, curPos + deltaSec));
     seekIgnoreUntil = Date.now() + 650;
-    try { audio.currentTime = target; } catch {}
+    lastKnownPos = target;
+    if (ytActive && ytPlayer) {
+      try { ytPlayer.seekTo(target, true); } catch {}
+    } else {
+      try { audio.currentTime = target; } catch {}
+    }
     const pct = (target / dur) * 100;
     setScrubberPercent(pct);
     miniProgress.style.transform = `scaleX(${pct / 100})`;
@@ -1759,7 +1967,13 @@
         box.querySelectorAll('.lyric-line').forEach((el) => {
           el.addEventListener('click', () => {
             seekIgnoreUntil = Date.now() + 650;
-            audio.currentTime = Number(el.dataset.time);
+            const tSec = Number(el.dataset.time);
+            if (ytActive && ytPlayer) {
+              try { ytPlayer.seekTo(tSec, true); } catch {}
+              lastKnownPos = tSec;
+            } else {
+              audio.currentTime = tSec;
+            }
           });
         });
         return;
@@ -3165,11 +3379,16 @@
 
     setScrubberPercent(pendingSeekPct);
     miniProgress.style.transform = `scaleX(${pendingSeekPct / 100})`;
-    const dur = audio.duration || queue[currentIndex]?.duration || 0;
+    const dur = (ytActive ? (ytPlayer?.getDuration?.() || 0) : audio.duration) || queue[currentIndex]?.duration || 0;
     if (dur > 0) {
       const target = (pendingSeekPct / 100) * dur;
       seekIgnoreUntil = Date.now() + 750;
-      try { audio.currentTime = target; } catch {}
+      lastKnownPos = target;
+      if (ytActive && ytPlayer) {
+        try { ytPlayer.seekTo(target, true); } catch {}
+      } else {
+        try { audio.currentTime = target; } catch {}
+      }
       $('npCurrentTime').textContent = fmtTime(target);
       $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, dur - target))}`;
       syncLyricsHighlight(target);
