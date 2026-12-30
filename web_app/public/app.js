@@ -1150,14 +1150,11 @@
   let mixStandbyAudio = $('audioPlayerStandby') || null;
   let mixStandbyBound = false;
   let mixPreparedTrackId = '';
-  let mixPreparedStream = null;
   let isCrossfading = false;
-  let isHandingOff = false;
-  let handoffToken = 0;
-  let handoffSafetyTimer = 0;
   let mixTimer = 0;
+  let naturalEndCleanupTimer = 0;
   const MIX_PREP_WINDOW_SEC = 14;
-  const MIX_DURATION_SEC = 6.0;
+  const MIX_DURATION_SEC = 5.5;
 
   function ensureStandbyBound() {
     if (!mixStandbyAudio) {
@@ -1174,27 +1171,20 @@
     return mixStandbyAudio;
   }
 
-  function clearHandoffState() {
-    handoffToken += 1;
-    isHandingOff = false;
-    if (handoffSafetyTimer) {
-      clearTimeout(handoffSafetyTimer);
-      handoffSafetyTimer = 0;
-    }
-  }
-
   function cancelAutoMix() {
     if (mixTimer) {
       clearInterval(mixTimer);
       mixTimer = 0;
     }
-    clearHandoffState();
+    if (naturalEndCleanupTimer) {
+      clearTimeout(naturalEndCleanupTimer);
+      naturalEndCleanupTimer = 0;
+    }
     if (mixStandbyAudio) {
       try { mixStandbyAudio.pause(); } catch {}
     }
     isCrossfading = false;
     mixPreparedTrackId = '';
-    mixPreparedStream = null;
     try { audio.volume = Math.max(0, Math.min(1, state.settings.volume ?? 1)); } catch {}
     const pill = $('npStatus');
     if (pill && pill.dataset.mixBadge === '1') {
@@ -1212,7 +1202,7 @@
   }
 
   function prepareStandbyForMix() {
-    if (isCrossfading || isHandingOff || document.visibilityState !== 'visible') return;
+    if (isCrossfading || document.visibilityState !== 'visible') return;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return;
     const nextT = queue[currentIndex + 1];
     if (!nextT || mixPreparedTrackId === nextT.id) return;
@@ -1221,19 +1211,17 @@
 
     const standby = ensureStandbyBound();
     mixPreparedTrackId = nextT.id;
-    mixPreparedStream = cached;
     try {
       standby.volume = 0;
       standby.src = cached.url;
       standby.load();
     } catch {
       mixPreparedTrackId = '';
-      mixPreparedStream = null;
     }
   }
 
   function startEqualPowerBlend() {
-    if (isCrossfading || isHandingOff || document.visibilityState !== 'visible') return false;
+    if (isCrossfading || document.visibilityState !== 'visible') return false;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return false;
     const nextT = queue[currentIndex + 1];
     if (!nextT || !mixStandbyAudio || mixPreparedTrackId !== nextT.id) return false;
@@ -1265,7 +1253,7 @@
         return;
       }
       const p = Math.min(1, (performance.now() - startTs) / durationMs);
-      // Equal-power S-curve (works smoothly on Desktop & Android Chrome; iOS plays full overlap)
+      // True equal-power S-curve (no volume dip in the middle!)
       const outGain = Math.cos(p * Math.PI * 0.5) * targetVol;
       const inGain = Math.sin(p * Math.PI * 0.5) * targetVol;
       try {
@@ -1277,9 +1265,7 @@
         clearInterval(mixTimer);
         mixTimer = 0;
         isCrossfading = false;
-        const mixedStream = mixPreparedStream;
         mixPreparedTrackId = '';
-        mixPreparedStream = null;
         const pill = $('npStatus');
         if (pill && pill.dataset.mixBadge === '1') {
           pill.dataset.mixBadge = '';
@@ -1289,22 +1275,63 @@
         saveQueueState();
         const activeTrack = queue[currentIndex];
 
-        // If standby failed to start, fall back cleanly to normal load on #audioPlayer
-        if (inAudio.paused || inAudio.error || !mixedStream) {
+        // If standby failed to start, fall back cleanly to normal load
+        if (inAudio.paused || inAudio.error) {
+          try { outAudio.pause(); } catch {}
           try { inAudio.pause(); } catch {}
           loadCurrentTrack({ autoplay: true, fromEnded: true });
           return;
         }
 
-        // Cover-load handoff: KEEP #audioPlayer as the permanent DOM MediaSession / Dynamic Island
-        // owner while #audioPlayerStandby KEEPS PLAYING Song 2 seamlessly underneath (NO 1s pause!).
-        // Never use muted = true (iOS WebKit hides muted tabs from Dynamic Island & Control Center).
-        const token = ++handoffToken;
-        isHandingOff = true;
+        // TRUE zero-reload dual-deck swap (same rock-solid audio flow as v1.0.24):
+        // Song 2 keeps playing on `inAudio` with ZERO pause, ZERO reload, ZERO restart!
+        audio = inAudio;
+        mixStandbyAudio = outAudio;
+        try { audio.volume = targetVol; } catch {}
 
-        const initPos = inAudio.currentTime || 0;
-        const liveDur = inAudio.duration || activeTrack?.duration || 0;
-        lastKnownPos = initPos;
+        const syncNowPlaying = () => {
+          if (audio !== inAudio || audio.paused) return;
+          if (queue[currentIndex]?.id !== activeTrack?.id) return;
+          updateMediaSession(activeTrack);
+          setPlayIconState(true);
+          syncMediaPosition();
+        };
+
+        // On iOS Safari, NEVER call outAudio.pause(), outAudio.muted = true, or
+        // removeAttribute('src') — let outAudio finish naturally (`ended`) so WebKit
+        // transfers Dynamic Island & Control Center to the still-playing `inAudio`!
+        if (isIos) {
+          const outDur = outAudio.duration;
+          const outRem = Number.isFinite(outDur) ? (outDur - (outAudio.currentTime || 0)) : 0;
+          if (!outAudio.ended && Number.isFinite(outDur) && outRem > 0.6) {
+            try { outAudio.currentTime = Math.max(0, outDur - 0.05); } catch {}
+          }
+          const onOutEnded = () => {
+            if (naturalEndCleanupTimer) {
+              clearTimeout(naturalEndCleanupTimer);
+              naturalEndCleanupTimer = 0;
+            }
+            syncNowPlaying();
+          };
+          if (!outAudio.ended) {
+            outAudio.addEventListener('ended', onOutEnded, { once: true });
+            naturalEndCleanupTimer = setTimeout(() => {
+              outAudio.removeEventListener('ended', onOutEnded);
+              naturalEndCleanupTimer = 0;
+              if (mixStandbyAudio === outAudio && !outAudio.paused && !outAudio.ended) {
+                try { outAudio.pause(); } catch {}
+              }
+              syncNowPlaying();
+            }, 1400);
+          }
+        } else {
+          // Desktop & Android Chrome: volume is already 0.0, safe to pause immediately
+          try { outAudio.pause(); } catch {}
+        }
+
+        const livePos = audio.currentTime || 0;
+        const liveDur = audio.duration || activeTrack?.duration || 0;
+        lastKnownPos = livePos;
         pausedAt = 0;
         retriedTrackId = '';
         tasteBoostedTrackId = '';
@@ -1312,90 +1339,18 @@
         clearStatus();
         setPlayIconState(true);
         syncTrackChrome(activeTrack, { deferHeavy: false });
-        if (liveDur > 0 && initPos > 0) {
-          const pct = Math.min(100, Math.max(0, (initPos / liveDur) * 100));
+        if (liveDur > 0 && livePos > 0) {
+          const pct = Math.min(100, Math.max(0, (livePos / liveDur) * 100));
           miniProgress.style.transform = `scaleX(${pct / 100})`;
           setScrubberPercent(pct);
-          $('npCurrentTime').textContent = fmtTime(initPos);
-          $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, liveDur - initPos))}`;
+          $('npCurrentTime').textContent = fmtTime(livePos);
+          $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, liveDur - livePos))}`;
         }
-        updateMediaSession(activeTrack);
-        syncMediaPosition();
+        persistKnownDuration(activeTrack, audio.duration);
+        syncNowPlaying();
         recordRecent(activeTrack);
-
-        const cleanupListeners = () => {
-          outAudio.removeEventListener('canplay', startPrimaryAtLivePos);
-          outAudio.removeEventListener('loadedmetadata', startPrimaryAtLivePos);
-          outAudio.removeEventListener('playing', finishCoverHandoff);
-        };
-
-        const finishCoverHandoff = () => {
-          if (token !== handoffToken) return;
-          cleanupListeners();
-          clearHandoffState();
-          // Primary #audioPlayer is now actively producing Song 2 samples — pause standby cleanly
-          try { outAudio.volume = targetVol; } catch {}
-          try { inAudio.pause(); } catch {}
-          persistKnownDuration(activeTrack, outAudio.duration);
-          setPlayIconState(true);
-          updateMediaSession(activeTrack);
-          syncMediaPosition();
-          schedulePreloadNext2();
-          maybeEnsureAutoplay();
-        };
-
-        let startedPrimary = false;
-        const startPrimaryAtLivePos = () => {
-          if (token !== handoffToken || startedPrimary) return;
-          startedPrimary = true;
-          try {
-            // Match exact live timestamp of the song that is already playing on standby
-            outAudio.currentTime = inAudio.currentTime || initPos;
-          } catch {}
-          try { outAudio.volume = targetVol; } catch {}
-          const pPlay = outAudio.play();
-          if (pPlay && typeof pPlay.catch === 'function') {
-            pPlay.catch(() => {
-              if (token !== handoffToken) return;
-              cleanupListeners();
-              clearHandoffState();
-              try { inAudio.pause(); } catch {}
-              loadCurrentTrack({ autoplay: true, fromEnded: true });
-            });
-          }
-        };
-
-        handoffSafetyTimer = setTimeout(() => {
-          if (token !== handoffToken) return;
-          cleanupListeners();
-          clearHandoffState();
-          if (!outAudio.paused && outAudio.readyState >= 2) {
-            try { inAudio.pause(); } catch {}
-            setPlayIconState(true);
-            updateMediaSession(activeTrack);
-            syncMediaPosition();
-          } else {
-            try { inAudio.pause(); } catch {}
-            loadCurrentTrack({ autoplay: true, fromEnded: true });
-          }
-        }, 4000);
-
-        outAudio.addEventListener('playing', finishCoverHandoff, { once: true });
-        outAudio.addEventListener('canplay', startPrimaryAtLivePos, { once: true });
-        outAudio.addEventListener('loadedmetadata', startPrimaryAtLivePos, { once: true });
-
-        try {
-          // Swap src directly WITHOUT calling outAudio.pause() first so iOS keeps session hot!
-          destroyHls();
-          outAudio.src = mixedStream.url;
-          outAudio.load();
-          if (outAudio.readyState >= 1) startPrimaryAtLivePos();
-        } catch {
-          cleanupListeners();
-          clearHandoffState();
-          try { inAudio.pause(); } catch {}
-          loadCurrentTrack({ autoplay: true, fromEnded: true });
-        }
+        schedulePreloadNext2();
+        maybeEnsureAutoplay();
       }
     }, 55);
     return true;
@@ -1610,7 +1565,7 @@
       pausedAt = 0;
       syncPlayButtons();
       clearStatus();
-      if (!isHandingOff) syncMediaPosition();
+      syncMediaPosition();
     });
     el.addEventListener('playing', () => {
       if (el !== audio) return;
@@ -1621,42 +1576,42 @@
       syncPlayButtons();
     });
     el.addEventListener('canplay', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       setBuffering(false);
     });
     el.addEventListener('pause', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       if (!el.ended) pausedAt = Date.now();
       setBuffering(false);
       syncPlayButtons();
       syncMediaPosition();
     });
     el.addEventListener('waiting', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       if (queue[currentIndex] && !el.paused) setBuffering(true);
     });
     el.addEventListener('seeking', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       if (queue[currentIndex]) setBuffering(true);
     });
     el.addEventListener('seeked', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       setBuffering(false);
       syncMediaPosition();
     });
     el.addEventListener('loadedmetadata', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       persistKnownDuration(queue[currentIndex], el.duration);
       syncMediaPosition();
     });
     el.addEventListener('ended', () => {
       if (el !== audio) return;
       clearResumeWatchdog();
-      if (isCrossfading || isHandingOff) return;
+      if (isCrossfading) return;
       nextTrack({ forcePlay: true, fromEnded: true });
     });
     el.addEventListener('error', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       const cur = queue[currentIndex];
       // Auto-recover once with a fresh stream URL (handles expired signed URLs / dropped sockets)
       if (cur && retriedTrackId !== cur.id && !recoveringStream) {
@@ -1669,7 +1624,7 @@
       setStatusError("Couldn't play this track. Tap Next to skip.");
     });
     el.addEventListener('timeupdate', () => {
-      if (el !== audio || isHandingOff) return;
+      if (el !== audio) return;
       const dur = el.duration || queue[currentIndex]?.duration || 0;
       const pos = el.currentTime || 0;
       if (pos > 0) lastKnownPos = pos;
