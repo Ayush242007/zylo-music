@@ -96,7 +96,7 @@
 
   const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const $ = (id) => document.getElementById(id);
-  const audio = $('audioPlayer');
+  let audio = $('audioPlayer');
   const npSheet = $('nowPlayingSheet');
   const npBgLayer = $('npBgLayer');
   const npAmbient = $('npAmbient');
@@ -1139,7 +1139,8 @@
     if (mixStandbyAudio) {
       try {
         mixStandbyAudio.pause();
-        mixStandbyAudio.src = '';
+        mixStandbyAudio.removeAttribute('src');
+        mixStandbyAudio.load();
       } catch {}
     }
     isCrossfading = false;
@@ -1173,6 +1174,9 @@
       mixStandbyAudio = new Audio();
       mixStandbyAudio.playsInline = true;
       mixStandbyAudio.preload = 'auto';
+      mixStandbyAudio.setAttribute('playsinline', '');
+      mixStandbyAudio.setAttribute('webkit-playsinline', '');
+      bindDeckListeners(mixStandbyAudio);
     }
     mixPreparedTrackId = nextT.id;
     mixPreparedStream = cached;
@@ -1191,13 +1195,15 @@
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return false;
     const nextT = queue[currentIndex + 1];
     if (!nextT || !mixStandbyAudio || mixPreparedTrackId !== nextT.id) return false;
+    // Wait until standby deck has buffered metadata/audio before fading in
+    if (mixStandbyAudio.readyState < 1) return false;
 
     const targetVol = Math.max(0, Math.min(1, state.settings.volume ?? 1));
     isCrossfading = true;
     showMixBadge(nextT.title);
 
-    mixStandbyAudio.currentTime = 0;
-    mixStandbyAudio.volume = 0;
+    try { mixStandbyAudio.currentTime = 0; } catch {}
+    try { mixStandbyAudio.volume = 0; } catch {}
     const playPromise = mixStandbyAudio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise.catch(() => {
@@ -1229,7 +1235,6 @@
         clearInterval(mixTimer);
         mixTimer = 0;
         isCrossfading = false;
-        const mixedStream = mixPreparedStream;
         mixPreparedTrackId = '';
         mixPreparedStream = null;
         const pill = $('npStatus');
@@ -1237,28 +1242,49 @@
           pill.dataset.mixBadge = '';
           clearStatus();
         }
-        // Hand playback seamlessly to primary audio element at exact blended position
-        const handoffPos = inAudio.currentTime || 0;
         currentIndex += 1;
         saveQueueState();
         const activeTrack = queue[currentIndex];
-        try {
-          outAudio.pause();
-          attachStreamSource(mixedStream, { callLoad: true });
-          const restore = () => {
-            try { outAudio.currentTime = handoffPos; } catch {}
-            outAudio.volume = targetVol;
-            outAudio.play().catch(() => {});
-            try { inAudio.pause(); inAudio.src = ''; } catch {}
-          };
-          if (outAudio.readyState >= 1) restore();
-          else outAudio.addEventListener('loadedmetadata', restore, { once: true });
-        } catch {
+
+        // If standby failed to start silently, fall back cleanly to normal load
+        if (inAudio.paused || inAudio.error) {
+          try { outAudio.pause(); } catch {}
+          try { inAudio.pause(); inAudio.removeAttribute('src'); inAudio.load(); } catch {}
           loadCurrentTrack({ autoplay: true, fromEnded: true });
           return;
         }
+
+        // TRUE zero-reload dual-deck swap: keep `inAudio` playing uninterrupted!
+        // Never pause, reload, or seek the song that is already playing (fixes 1s gap on iOS).
+        audio = inAudio;
+        mixStandbyAudio = outAudio;
+        try { audio.volume = targetVol; } catch {}
+        try {
+          outAudio.pause();
+          outAudio.removeAttribute('src');
+          outAudio.load();
+        } catch {}
+
+        const livePos = audio.currentTime || 0;
+        const liveDur = audio.duration || activeTrack?.duration || 0;
+        lastKnownPos = livePos;
+        pausedAt = 0;
+        retriedTrackId = '';
+        tasteBoostedTrackId = '';
+        setBuffering(false);
+        clearStatus();
+        syncPlayButtons();
         syncTrackChrome(activeTrack, { deferHeavy: false });
+        if (liveDur > 0 && livePos > 0) {
+          const pct = Math.min(100, Math.max(0, (livePos / liveDur) * 100));
+          miniProgress.style.transform = `scaleX(${pct / 100})`;
+          setScrubberPercent(pct);
+          $('npCurrentTime').textContent = fmtTime(livePos);
+          $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, liveDur - livePos))}`;
+        }
+        persistKnownDuration(activeTrack, audio.duration);
         updateMediaSession(activeTrack);
+        syncMediaPosition();
         recordRecent(activeTrack);
         schedulePreloadNext2();
         maybeEnsureAutoplay();
@@ -1470,88 +1496,112 @@
     $('npRepeatBtn').classList.toggle('active', repeat !== 'off');
   }
 
-  audio.addEventListener('play', () => {
-    pausedAt = 0;
-    syncPlayButtons();
-    clearStatus();
-    syncMediaPosition();
-  });
-  audio.addEventListener('playing', () => {
-    pausedAt = 0;
-    clearResumeWatchdog();
-    setBuffering(false);
-    clearStatus();
-    syncPlayButtons();
-  });
-  audio.addEventListener('canplay', () => { setBuffering(false); });
-  audio.addEventListener('pause', () => {
-    if (!audio.ended) pausedAt = Date.now();
-    setBuffering(false);
-    syncPlayButtons();
-    syncMediaPosition();
-  });
-  audio.addEventListener('waiting', () => { if (queue[currentIndex] && !audio.paused) setBuffering(true); });
-  audio.addEventListener('seeking', () => { if (queue[currentIndex]) setBuffering(true); });
-  audio.addEventListener('seeked', () => { setBuffering(false); syncMediaPosition(); });
-  audio.addEventListener('loadedmetadata', () => {
-    persistKnownDuration(queue[currentIndex], audio.duration);
-    syncMediaPosition();
-  });
-  audio.addEventListener('ended', () => {
-    clearResumeWatchdog();
-    if (isCrossfading) return;
-    nextTrack({ forcePlay: true, fromEnded: true });
-  });
-  audio.addEventListener('error', () => {
-    const cur = queue[currentIndex];
-    // Auto-recover once with a fresh stream URL (handles expired signed URLs / dropped sockets)
-    if (cur && retriedTrackId !== cur.id && !recoveringStream) {
-      retriedTrackId = cur.id;
-      recoverStreamAtPosition(lastKnownPos);
-      return;
-    }
-    setBuffering(false);
-    setPlayIconState(false);
-    setStatusError("Couldn't play this track. Tap Next to skip.");
-  });
-  audio.addEventListener('timeupdate', () => {
-    const dur = audio.duration || queue[currentIndex]?.duration || 0;
-    const pos = audio.currentTime || 0;
-    if (pos > 0) lastKnownPos = pos;
-    const curTrack = queue[currentIndex];
-    if (curTrack && dur > 30 && pos / dur > 0.45 && tasteBoostedTrackId !== curTrack.id) {
-      tasteBoostedTrackId = curTrack.id;
-      bumpArtistTaste(curTrack, 3);
-    }
-    if (resumeWatchdogTimer && !audio.paused && pos > 0.2) {
+  function bindDeckListeners(el) {
+    el.addEventListener('play', () => {
+      if (el !== audio) return;
+      pausedAt = 0;
+      syncPlayButtons();
+      clearStatus();
+      syncMediaPosition();
+    });
+    el.addEventListener('playing', () => {
+      if (el !== audio) return;
+      pausedAt = 0;
       clearResumeWatchdog();
-    }
-    if (dur > 0 && !isScrubbing && Date.now() > seekIgnoreUntil && document.visibilityState === 'visible') {
-      const pct = Math.min(100, Math.max(0, (pos / dur) * 100));
-      miniProgress.style.transform = `scaleX(${pct / 100})`;
-      setScrubberPercent(pct);
-      $('npCurrentTime').textContent = fmtTime(pos);
-      $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, dur - pos))}`;
-    }
-    if (!isScrubbing && document.visibilityState === 'visible') syncLyricsHighlight(pos);
-    const rem = dur - pos;
-    // Keep upcoming suggestions & stream URLs fresh well before song ends
-    if (dur > 45 && rem < 45) {
-      maybeEnsureAutoplay();
-      schedulePreloadNext2();
-    } else if (dur > 20 && rem < 20) {
-      schedulePreloadNext2();
-    }
-    // Foreground Apple Music–style AutoMix equal-power blend (no silent gap!)
-    if (!audio.paused && dur > 35 && document.visibilityState === 'visible' && repeat !== 'one') {
-      if (rem <= MIX_PREP_WINDOW_SEC && rem > MIX_DURATION_SEC) {
-        prepareStandbyForMix();
-      } else if (rem <= MIX_DURATION_SEC && rem > 0.4 && !isCrossfading) {
-        prepareStandbyForMix();
-        startEqualPowerBlend();
+      setBuffering(false);
+      clearStatus();
+      syncPlayButtons();
+    });
+    el.addEventListener('canplay', () => {
+      if (el !== audio) return;
+      setBuffering(false);
+    });
+    el.addEventListener('pause', () => {
+      if (el !== audio) return;
+      if (!el.ended) pausedAt = Date.now();
+      setBuffering(false);
+      syncPlayButtons();
+      syncMediaPosition();
+    });
+    el.addEventListener('waiting', () => {
+      if (el !== audio) return;
+      if (queue[currentIndex] && !el.paused) setBuffering(true);
+    });
+    el.addEventListener('seeking', () => {
+      if (el !== audio) return;
+      if (queue[currentIndex]) setBuffering(true);
+    });
+    el.addEventListener('seeked', () => {
+      if (el !== audio) return;
+      setBuffering(false);
+      syncMediaPosition();
+    });
+    el.addEventListener('loadedmetadata', () => {
+      if (el !== audio) return;
+      persistKnownDuration(queue[currentIndex], el.duration);
+      syncMediaPosition();
+    });
+    el.addEventListener('ended', () => {
+      if (el !== audio) return;
+      clearResumeWatchdog();
+      if (isCrossfading) return;
+      nextTrack({ forcePlay: true, fromEnded: true });
+    });
+    el.addEventListener('error', () => {
+      if (el !== audio) return;
+      const cur = queue[currentIndex];
+      // Auto-recover once with a fresh stream URL (handles expired signed URLs / dropped sockets)
+      if (cur && retriedTrackId !== cur.id && !recoveringStream) {
+        retriedTrackId = cur.id;
+        recoverStreamAtPosition(lastKnownPos);
+        return;
       }
-    }
-  });
+      setBuffering(false);
+      setPlayIconState(false);
+      setStatusError("Couldn't play this track. Tap Next to skip.");
+    });
+    el.addEventListener('timeupdate', () => {
+      if (el !== audio) return;
+      const dur = el.duration || queue[currentIndex]?.duration || 0;
+      const pos = el.currentTime || 0;
+      if (pos > 0) lastKnownPos = pos;
+      const curTrack = queue[currentIndex];
+      if (curTrack && dur > 30 && pos / dur > 0.45 && tasteBoostedTrackId !== curTrack.id) {
+        tasteBoostedTrackId = curTrack.id;
+        bumpArtistTaste(curTrack, 3);
+      }
+      if (resumeWatchdogTimer && !el.paused && pos > 0.2) {
+        clearResumeWatchdog();
+      }
+      if (dur > 0 && !isScrubbing && Date.now() > seekIgnoreUntil && document.visibilityState === 'visible') {
+        const pct = Math.min(100, Math.max(0, (pos / dur) * 100));
+        miniProgress.style.transform = `scaleX(${pct / 100})`;
+        setScrubberPercent(pct);
+        $('npCurrentTime').textContent = fmtTime(pos);
+        $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, dur - pos))}`;
+      }
+      if (!isScrubbing && document.visibilityState === 'visible') syncLyricsHighlight(pos);
+      const rem = dur - pos;
+      // Keep upcoming suggestions & stream URLs fresh well before song ends
+      if (dur > 45 && rem < 45) {
+        maybeEnsureAutoplay();
+        schedulePreloadNext2();
+      } else if (dur > 20 && rem < 20) {
+        schedulePreloadNext2();
+      }
+      // Foreground Apple Music–style AutoMix equal-power blend (no silent gap!)
+      if (!el.paused && dur > 35 && document.visibilityState === 'visible' && repeat !== 'one') {
+        if (rem <= MIX_PREP_WINDOW_SEC && rem > MIX_DURATION_SEC) {
+          prepareStandbyForMix();
+        } else if (rem <= MIX_DURATION_SEC && rem > 0.4 && !isCrossfading) {
+          prepareStandbyForMix();
+          startEqualPowerBlend();
+        }
+      }
+    });
+  }
+
+  bindDeckListeners(audio);
 
   // ---------------------------------------------------------------------------
   // Volume Control (Desktop / non-iOS only)
