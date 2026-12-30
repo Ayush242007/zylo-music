@@ -153,6 +153,9 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       flushSaveState();
+      if (isCrossfading) {
+        cancelAutoMix();
+      }
     } else if (document.visibilityState === 'visible') {
       if (uiDirtyOnResume && queue[currentIndex]) {
         uiDirtyOnResume = false;
@@ -978,6 +981,20 @@
   }
 
   const preloadFailCooldown = new Map();
+  const warmedByteIds = new Set();
+
+  function warmStreamHeaderBytes(trackId, stream) {
+    if (!trackId || !stream?.url || stream.isHls || warmedByteIds.has(trackId)) return;
+    if (!String(stream.url).startsWith('/api/audio-proxy')) return;
+    warmedByteIds.add(trackId);
+    if (warmedByteIds.size > 12) {
+      const oldest = warmedByteIds.values().next().value;
+      warmedByteIds.delete(oldest);
+    }
+    fetch(stream.url, { headers: { Range: 'bytes=0-131071' }, priority: 'low' })
+      .then((res) => res.arrayBuffer())
+      .catch(() => { warmedByteIds.delete(trackId); });
+  }
 
   async function schedulePreloadNext2() {
     if (!state.settings.preload) return;
@@ -990,7 +1007,13 @@
     const now = Date.now();
     for (let i = 0; i < upcoming.length; i++) {
       const t = upcoming[i];
-      if (!t || getFreshCachedStream(t) || preloadInFlight.has(t.id)) continue;
+      if (!t) continue;
+      const existing = getFreshCachedStream(t);
+      if (existing) {
+        if (i === 0) warmStreamHeaderBytes(t.id, existing);
+        continue;
+      }
+      if (preloadInFlight.has(t.id)) continue;
       if ((preloadFailCooldown.get(t.id) || 0) > now) continue;
       preloadInFlight.add(t.id);
       if (document.visibilityState === 'visible') {
@@ -998,8 +1021,9 @@
         else queueDirty = true;
       }
       try {
-        await resolveStream(t);
+        const resolved = await resolveStream(t);
         preloadFailCooldown.delete(t.id);
+        if (i === 0 && resolved) warmStreamHeaderBytes(t.id, resolved);
       } catch {
         preloadFailCooldown.set(t.id, Date.now() + 20000);
       } finally {
@@ -1163,12 +1187,15 @@
   }
 
   function prepareStandbyForMix() {
+    // On iOS Safari, HTMLAudioElement.volume is read-only (1.0) and competing <audio>
+    // elements cause AVAudioSession stalls/1s pauses; keep single-deck instant handoff.
+    if (isIos) return;
     if (isCrossfading || document.visibilityState !== 'visible') return;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return;
     const nextT = queue[currentIndex + 1];
     if (!nextT || mixPreparedTrackId === nextT.id) return;
     const cached = getFreshCachedStream(nextT);
-    if (!cached || cached.isHls) return; // Keep native HLS single-deck for iOS safety
+    if (!cached || cached.isHls) return; // Keep native HLS single-deck for safety
 
     if (!mixStandbyAudio) {
       mixStandbyAudio = new Audio();
@@ -1191,6 +1218,7 @@
   }
 
   function startEqualPowerBlend() {
+    if (isIos) return false;
     if (isCrossfading || document.visibilityState !== 'visible') return false;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return false;
     const nextT = queue[currentIndex + 1];
@@ -1249,21 +1277,24 @@
         // If standby failed to start silently, fall back cleanly to normal load
         if (inAudio.paused || inAudio.error) {
           try { outAudio.pause(); } catch {}
-          try { inAudio.pause(); inAudio.removeAttribute('src'); inAudio.load(); } catch {}
+          try { inAudio.pause(); } catch {}
           loadCurrentTrack({ autoplay: true, fromEnded: true });
           return;
         }
 
         // TRUE zero-reload dual-deck swap: keep `inAudio` playing uninterrupted!
-        // Never pause, reload, or seek the song that is already playing (fixes 1s gap on iOS).
         audio = inAudio;
         mixStandbyAudio = outAudio;
         try { audio.volume = targetVol; } catch {}
-        try {
-          outAudio.pause();
-          outAudio.removeAttribute('src');
-          outAudio.load();
-        } catch {}
+        try { outAudio.pause(); } catch {}
+        setTimeout(() => {
+          if (!isCrossfading && mixStandbyAudio === outAudio && outAudio.paused) {
+            try {
+              outAudio.removeAttribute('src');
+              outAudio.load();
+            } catch {}
+          }
+        }, 350);
 
         const livePos = audio.currentTime || 0;
         const liveDur = audio.duration || activeTrack?.duration || 0;
