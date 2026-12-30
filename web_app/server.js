@@ -541,7 +541,7 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.25', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.26', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
