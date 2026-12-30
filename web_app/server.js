@@ -44,6 +44,7 @@ const ALLOWED_PROXY_SUFFIXES = [
   '.sndcdn.com',
   '.soundcloud.cloud',
   '.soundcloud.com',
+  '.archive.org',
 ];
 
 // Lightweight in-memory TTL cache to keep responses fast and polite to upstream APIs.
@@ -542,6 +543,128 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
   return null;
 }
 
+function parseArchiveDuration(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (s.includes(':')) {
+    const parts = s.split(':').map((p) => Number(p));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+    if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  }
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+async function resolveArchiveOrg({ title, artist, album, duration, quality = 'high' }) {
+  try {
+    const cleanTitle = stripSubtitle(title);
+    const pArtist = primaryArtist(artist);
+    const knownArtist = hasKnownArtist(artist);
+    if (!cleanTitle) return null;
+
+    // Build focused Lucene query matching exact title words + primary artist when known
+    const tWords = normalizeText(cleanTitle).split(' ').filter((w) => w.length >= 2).slice(0, 5);
+    if (!tWords.length) return null;
+    const titleClause = tWords.map((w) => `title:(${encodeURIComponent(w)})`).join('+AND+');
+    const aWord = pArtist ? normalizeText(pArtist).split(' ').filter((w) => w.length >= 2)[0] : '';
+    const q = aWord ? `(${titleClause})+AND+(${encodeURIComponent(aWord)})+AND+mediatype:audio` : `(${titleClause})+AND+mediatype:audio`;
+
+    const searchUrl = `https://archive.org/advancedsearch.php?q=${q}&fl[]=identifier,title,creator,downloads&sort[]=downloads+desc&rows=8&output=json`;
+    const searchJson = await fetchJson(searchUrl, {}, 5000);
+    const docs = Array.isArray(searchJson?.response?.docs) ? searchJson.response.docs : [];
+    if (!docs.length) return null;
+
+    const ranked = docs.map((d) => {
+      const candTitle = String(d.title || '');
+      const candArtists = `${String(d.creator || '')} ${candTitle}`;
+      const s = scoreTrackMatch({
+        candTitle,
+        candArtists,
+        candAlbum: '',
+        durSec: 0,
+        has320: false,
+        targetTitle: title,
+        targetArtist: artist,
+        targetAlbum: album,
+        targetDur: 0,
+        relaxed: true,
+      });
+      return { id: String(d.identifier || ''), title: candTitle, creator: String(d.creator || ''), score: s.score, artistMatched: s.artistMatched };
+    }).sort((a, b) => b.score - a.score);
+
+    for (const cand of ranked.slice(0, 4)) {
+      if (!cand.id) continue;
+      if (knownArtist && !cand.artistMatched) continue;
+      if (cand.score < 50) continue;
+
+      let meta;
+      try {
+        meta = await fetchJson(`https://archive.org/metadata/${encodeURIComponent(cand.id)}`, {}, 5000);
+      } catch {
+        continue;
+      }
+      const files = Array.isArray(meta?.files) ? meta.files : [];
+      const audioFiles = files.filter((f) => /\.(mp3|m4a|ogg)$/i.test(String(f?.name || '')));
+      if (!audioFiles.length) continue;
+
+      // Score individual audio files inside the item (strict duration match + format preference)
+      const candidates = audioFiles.map((f) => {
+        const name = String(f.name || '');
+        const lower = name.toLowerCase();
+        const durSec = parseArchiveDuration(f.length);
+        const bitrateKbps = Number(String(f.bitrate || '').replace(/[^0-9]/g, '')) || 128;
+        const fScore = scoreTrackMatch({
+          candTitle: name.replace(/\.(mp3|m4a|ogg)$/i, '').replace(/[_-]+/g, ' '),
+          candArtists: `${cand.creator} ${cand.title} ${name}`,
+          candAlbum: '',
+          durSec,
+          has320: bitrateKbps >= 192,
+          targetTitle: title,
+          targetArtist: artist,
+          targetAlbum: album,
+          targetDur: duration,
+          relaxed: true,
+        });
+        const ext = lower.endsWith('.m4a') ? 'm4a' : lower.endsWith('.ogg') ? 'ogg' : 'mp3';
+        // Prefer MP3/M4A for universal iOS Safari Audio/Range/Dynamic Island support
+        const fmtBonus = ext === 'mp3' ? 20 : ext === 'm4a' ? 18 : -10;
+        const sizeBytes = Number(f.size) || 0;
+        const sizePenalty = sizeBytes > 25 * 1024 * 1024 ? -40 : 0;
+        return { name, ext, durSec, bitrateKbps, score: fScore.score + fmtBonus + sizePenalty };
+      }).filter((x) => {
+        if (x.score < 20) return false;
+        if (x.durSec > 0 && x.durSec < 50) return false;
+        if (duration > 0 && x.durSec > 0 && Math.abs(x.durSec - duration) > 20) return false;
+        return true;
+      });
+
+      if (!candidates.length) continue;
+      candidates.sort((a, b) => {
+        if (quality === 'saver') return a.bitrateKbps - b.bitrateKbps;
+        return b.score - a.score;
+      });
+
+      const best = candidates[0];
+      const encodedName = best.name.split('/').map((seg) => encodeURIComponent(seg)).join('/');
+      const directUrl = `https://archive.org/download/${encodeURIComponent(cand.id)}/${encodedName}`;
+      return {
+        url: `/api/audio-proxy?url=${encodeURIComponent(directUrl)}`,
+        directUrl,
+        format: best.ext,
+        bitrateKbps: best.bitrateKbps || 160,
+        duration: best.durSec || duration || 0,
+        artworkUrl: '',
+        isHls: false,
+        source: 'archive',
+      };
+    }
+  } catch (e) {
+    console.warn('[ZyloWeb] Archive.org fallback error:', e.message);
+  }
+  return null;
+}
+
 function parseYtDuration(raw) {
   const parts = String(raw || '').trim().split(':').map((p) => Number(p));
   if (!parts.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
@@ -646,7 +769,7 @@ async function resolveYouTubeEmbed({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.30', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.31', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
@@ -1063,6 +1186,9 @@ app.get('/api/stream', async (req, res) => {
   }
   if (!stream && title) {
     stream = await resolveSaavnByQuery({ title, artist, album, duration, quality });
+  }
+  if (!stream && title) {
+    stream = await resolveArchiveOrg({ title, artist, album, duration, quality });
   }
   if (!stream && title) {
     stream = await resolveSoundCloud({ title, artist, album, duration });
