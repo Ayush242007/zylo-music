@@ -1162,15 +1162,17 @@
     }
     if (mixStandbyAudio) {
       try {
+        mixStandbyAudio.muted = true;
         mixStandbyAudio.pause();
-        mixStandbyAudio.removeAttribute('src');
-        mixStandbyAudio.load();
       } catch {}
     }
     isCrossfading = false;
     mixPreparedTrackId = '';
     mixPreparedStream = null;
-    try { audio.volume = Math.max(0, Math.min(1, state.settings.volume ?? 1)); } catch {}
+    try {
+      audio.muted = false;
+      audio.volume = Math.max(0, Math.min(1, state.settings.volume ?? 1));
+    } catch {}
     const pill = $('npStatus');
     if (pill && pill.dataset.mixBadge === '1') {
       pill.dataset.mixBadge = '';
@@ -1187,9 +1189,6 @@
   }
 
   function prepareStandbyForMix() {
-    // On iOS Safari, HTMLAudioElement.volume is read-only (1.0) and competing <audio>
-    // elements cause AVAudioSession stalls/1s pauses; keep single-deck instant handoff.
-    if (isIos) return;
     if (isCrossfading || document.visibilityState !== 'visible') return;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return;
     const nextT = queue[currentIndex + 1];
@@ -1208,6 +1207,7 @@
     mixPreparedTrackId = nextT.id;
     mixPreparedStream = cached;
     try {
+      mixStandbyAudio.muted = true;
       mixStandbyAudio.volume = 0;
       mixStandbyAudio.src = cached.url;
       mixStandbyAudio.load();
@@ -1217,8 +1217,23 @@
     }
   }
 
+  function reclaimMediaSessionAfterSwap(activeTrack, swappedInAudio) {
+    const apply = () => {
+      if (audio !== swappedInAudio || audio.paused) return;
+      if (queue[currentIndex]?.id !== activeTrack?.id) return;
+      updateMediaSession(activeTrack);
+      if ('mediaSession' in navigator) {
+        try { navigator.mediaSession.playbackState = 'playing'; } catch {}
+      }
+      syncMediaPosition();
+    };
+    apply();
+    // Re-assert after WebKit finishes any async C++ pause notification from outAudio
+    setTimeout(apply, 120);
+    setTimeout(apply, 450);
+  }
+
   function startEqualPowerBlend() {
-    if (isIos) return false;
     if (isCrossfading || document.visibilityState !== 'visible') return false;
     if (repeat === 'one' || currentIndex + 1 >= queue.length) return false;
     const nextT = queue[currentIndex + 1];
@@ -1231,6 +1246,7 @@
     showMixBadge(nextT.title);
 
     try { mixStandbyAudio.currentTime = 0; } catch {}
+    try { mixStandbyAudio.muted = false; } catch {}
     try { mixStandbyAudio.volume = 0; } catch {}
     const playPromise = mixStandbyAudio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
@@ -1277,25 +1293,29 @@
         // If standby failed to start silently, fall back cleanly to normal load
         if (inAudio.paused || inAudio.error) {
           try { outAudio.pause(); } catch {}
-          try { inAudio.pause(); } catch {}
+          try { inAudio.muted = true; inAudio.pause(); } catch {}
           loadCurrentTrack({ autoplay: true, fromEnded: true });
           return;
         }
 
-        // TRUE zero-reload dual-deck swap: keep `inAudio` playing uninterrupted!
+        // 1. TRUE zero-reload dual-deck swap: keep `inAudio` playing uninterrupted!
         audio = inAudio;
         mixStandbyAudio = outAudio;
-        try { audio.volume = targetVol; } catch {}
-        try { outAudio.pause(); } catch {}
-        setTimeout(() => {
-          if (!isCrossfading && mixStandbyAudio === outAudio && outAudio.paused) {
-            try {
-              outAudio.removeAttribute('src');
-              outAudio.load();
-            } catch {}
-          }
-        }, 350);
+        try {
+          audio.muted = false;
+          audio.volume = targetVol;
+        } catch {}
 
+        // 2. Silence old deck first & pause it only if not ended.
+        //    NEVER call removeAttribute('src') + load() on the old deck here —
+        //    on iOS Safari that wipes Dynamic Island & marks notification Paused!
+        try { outAudio.muted = true; } catch {}
+        try { outAudio.volume = 0; } catch {}
+        if (!outAudio.ended) {
+          try { outAudio.pause(); } catch {}
+        }
+
+        // 3. Update UI chrome + live position, then reclaim Dynamic Island / MediaSession
         const livePos = audio.currentTime || 0;
         const liveDur = audio.duration || activeTrack?.duration || 0;
         lastKnownPos = livePos;
@@ -1304,7 +1324,7 @@
         tasteBoostedTrackId = '';
         setBuffering(false);
         clearStatus();
-        syncPlayButtons();
+        setPlayIconState(true);
         syncTrackChrome(activeTrack, { deferHeavy: false });
         if (liveDur > 0 && livePos > 0) {
           const pct = Math.min(100, Math.max(0, (livePos / liveDur) * 100));
@@ -1314,8 +1334,7 @@
           $('npRemainingTime').textContent = `-${fmtTime(Math.max(0, liveDur - livePos))}`;
         }
         persistKnownDuration(activeTrack, audio.duration);
-        updateMediaSession(activeTrack);
-        syncMediaPosition();
+        reclaimMediaSessionAfterSwap(activeTrack, inAudio);
         recordRecent(activeTrack);
         schedulePreloadNext2();
         maybeEnsureAutoplay();
