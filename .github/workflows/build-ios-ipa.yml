@@ -1,0 +1,105 @@
+name: Build iOS IPA (Zylo)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'ios/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/build-ios-ipa.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.0'
+          cache: true
+
+      - name: Read app version
+        id: version
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | cut -d'+' -f1)
+          echo "app_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "ipa_name=Zylo-v${VER}-ayushtarani.ipa" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare placeholder .env (no secrets)
+        run: |
+          if [ ! -f .env ]; then
+            cp .env.example .env
+          fi
+
+      - name: Install Dart & Flutter dependencies
+        run: |
+          flutter --version
+          flutter pub get
+
+      - name: Precache iOS engine & install CocoaPods
+        run: |
+          flutter precache --ios
+          cd ios
+          pod install --repo-update || pod install
+
+      - name: Build unsigned iOS release (.app)
+        run: |
+          flutter build ios --release --no-codesign
+
+      - name: Package IPA for sideloading (AltStore / SideStore / Sideloadly)
+        run: |
+          APP_PATH="build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: $APP_PATH not found!"
+            exit 1
+          fi
+          rm -rf build/ipa Payload
+          mkdir -p Payload build/ipa
+          cp -r "$APP_PATH" Payload/
+          zip -qry "build/ipa/${{ steps.version.outputs.ipa_name }}" Payload
+          rm -rf Payload
+          ls -lh "build/ipa/${{ steps.version.outputs.ipa_name }}"
+          shasum -a 256 "build/ipa/${{ steps.version.outputs.ipa_name }}"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zylo-iOS-IPA-v${{ steps.version.outputs.app_version }}
+          path: build/ipa/${{ steps.version.outputs.ipa_name }}
+          retention-days: 90
+
+      - name: Attach IPA to matching GitHub Release (if exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.version.outputs.app_version }}"
+          IPA="build/ipa/${{ steps.version.outputs.ipa_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            echo "Attached $IPA to release $TAG!"
+          else
+            echo "Release $TAG not found; IPA is available in Actions Artifacts."
+          fi
+
+      - name: Also attach Android APK if present in releases/ (for OTA updater)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.version.outputs.app_version }}"
+          APK="releases/Zylo-v${{ steps.version.outputs.app_version }}-ayushtarani.apk"
+          if [ -f "$APK" ] && gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            echo "Also attached $APK to release $TAG so in-app Android updater works automatically!"
+          fi
