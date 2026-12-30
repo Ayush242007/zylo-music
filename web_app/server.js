@@ -646,7 +646,7 @@ async function resolveYouTubeEmbed({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.28', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.30', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
@@ -1067,12 +1067,9 @@ app.get('/api/stream', async (req, res) => {
   if (!stream && title) {
     stream = await resolveSoundCloud({ title, artist, album, duration });
   }
-  if (!stream && title) {
-    stream = await resolveYouTubeEmbed({ title, artist, album, duration });
-  }
 
   if (!stream) {
-    return res.status(404).json({ error: "Couldn't play this track right now." });
+    return res.status(404).json({ error: "Couldn't play this track on web right now." });
   }
   // Shorter TTL for signed SoundCloud HLS URLs so paused/background resume stays fresh
   const ttlMs = stream.source === 'soundcloud' ? 8 * 60 * 1000 : 15 * 60 * 1000;
