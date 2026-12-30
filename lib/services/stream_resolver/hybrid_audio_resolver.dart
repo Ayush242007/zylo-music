@@ -60,8 +60,13 @@ class HybridAudioResolver implements AudioSourceResolver {
     // - On attempt 0: Saavn resolves direct 320k studio AAC MP4 in ~0.1–1.0s
     //   with ZERO headers/proxy overhead. If it hasn't finished within 750ms
     //   (or returns no match), YouTube starts in parallel and first valid wins.
-    // - On retry attempts: try YouTube first so transient CDN errors switch sources.
-    if (attempt.isOdd) {
+    // When the track already has an exact youtubeVideoId (e.g. imported from YouTube
+    // Music playlist like "Safar" = zfWlGsiFDzk), prefer YouTube/NewPipe first so
+    // fuzzy Saavn text search can never hijack it with a wrong/female/alternate version!
+    final preferYouTubeFirst =
+        attempt.isOdd || (track.youtubeVideoId?.trim().isNotEmpty ?? false);
+
+    if (preferYouTubeFirst) {
       final order = <Future<ResolvedAudioStream> Function()>[
         () => _youtube.resolveStream(
               track,
@@ -86,7 +91,7 @@ class HybridAudioResolver implements AudioSourceResolver {
             return resolved;
           }
         } catch (e) {
-          debugPrint('[ZyloAudio] Retry source $i failed for "${track.title}": $e');
+          debugPrint('[ZyloAudio] Source $i failed for "${track.title}": $e');
         }
       }
       throw StateError("Couldn't play this track. Tap to retry.");
@@ -134,7 +139,7 @@ class HybridAudioResolver implements AudioSourceResolver {
           });
     }
 
-    // Start fast Saavn studio resolution immediately.
+    // Start fast Saavn studio resolution immediately when no exact youtubeVideoId exists.
     _saavn
         .resolveStream(
           track,

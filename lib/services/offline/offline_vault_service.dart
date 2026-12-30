@@ -271,93 +271,204 @@ class OfflineVaultService extends ChangeNotifier {
 
     try {
       final tier = qualitySettings.effectiveDownloadQuality;
-      final resolved = await resolver.resolveStream(
-        track,
-        quality: tier == QualityTier.dataSaver
-            ? AudioQuality.normal
-            : AudioQuality.high,
-        qualityTier: tier,
-        forceRefresh: true,
-      );
-
       final masterKey = await _ensureMasterKey();
-      final rng = Random.secure();
-      final nonce = List<int>.generate(16, (_) => rng.nextInt(256));
-
-      client = http.Client();
-      final request = http.Request('GET', resolved.uri);
-      resolved.headers.forEach((k, v) => request.headers[k] = v);
-      final streamed = await client.send(request).timeout(
-            const Duration(seconds: 15),
-          );
-      if (streamed.statusCode != 200 && streamed.statusCode != 206) {
-        throw StateError('Download failed (HTTP ${streamed.statusCode})');
-      }
-
-      final totalBytes = streamed.contentLength ?? 0;
-      sink = outFile.openWrite(mode: FileMode.write);
-
+      const maxAttempts = 3;
+      Object? lastFailure;
+      String? resolvedMimeType;
+      List<int>? finalNonce;
+      Mac? finalMac;
       var processedBytes = 0;
-      final macSink = await _hmac.newMacSink(secretKey: masterKey);
-      // Buffer to 64KB-aligned AES-CTR chunks & throttle UI ticks to ~180ms.
-      final pending = <int>[];
-      var blockIndex = 0;
-      var lastNotifyMs = 0;
+      var succeeded = false;
 
-      await for (final chunk in streamed.stream) {
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
         if (_cancelFlags[track.id] == true) {
           throw StateError('Cancelled');
         }
-        pending.addAll(chunk);
-        final alignedLen = (pending.length ~/ 65536) * 65536;
-        if (alignedLen > 0) {
-          final slice = Uint8List.fromList(pending.sublist(0, alignedLen));
-          pending.removeRange(0, alignedLen);
-          final counter = computeCtrCounterAtBlock(nonce, blockIndex);
-          blockIndex += alignedLen ~/ 16;
-          final encrypted = await _cipher.encrypt(
-            slice,
-            secretKey: masterKey,
-            nonce: counter,
-          );
-          sink.add(encrypted.cipherText);
-          macSink.add(encrypted.cipherText);
-          processedBytes += alignedLen;
-
-          final nowMs = DateTime.now().millisecondsSinceEpoch;
-          if (nowMs - lastNotifyMs >= 180) {
-            lastNotifyMs = nowMs;
-            final progress = totalBytes > 0
-                ? (processedBytes / totalBytes).clamp(0.0, 0.99)
-                : 0.5;
-            _activeTasks[track.id] = DownloadTaskState(
-              track: track,
-              progress: progress,
-              status: 'encrypting',
-            );
-            notifyListeners();
+        try {
+          if (await outFile.exists()) {
+            await outFile.delete();
           }
+          sink = null;
+          client?.close();
+          client = http.Client();
+
+          final resolved = await resolver.resolveStream(
+            track,
+            quality: tier == QualityTier.dataSaver
+                ? AudioQuality.normal
+                : AudioQuality.high,
+            qualityTier: tier,
+            forceRefresh: attempt > 0,
+            attempt: attempt,
+          );
+
+          final urlLower = resolved.uri.toString().toLowerCase();
+          final mimeLower = (resolved.mimeType ?? '').toLowerCase();
+          if (urlLower.contains('.m3u8') || mimeLower.contains('mpegurl')) {
+            throw StateError('HLS playlist is not directly downloadable');
+          }
+
+          final headers = <String, String>{
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0',
+            'Accept': '*/*',
+            ...resolved.headers,
+          };
+
+          final rng = Random.secure();
+          final nonce = List<int>.generate(16, (_) => rng.nextInt(256));
+          final macSink = await _hmac.newMacSink(secretKey: masterKey);
+          sink = outFile.openWrite(mode: FileMode.write);
+          processedBytes = 0;
+          final pending = <int>[];
+          var blockIndex = 0;
+          var lastNotifyMs = 0;
+
+          Future<void> writeChunk(List<int> data, int totalHint) async {
+            pending.addAll(data);
+            final alignedLen = (pending.length ~/ 65536) * 65536;
+            if (alignedLen > 0) {
+              final slice = Uint8List.fromList(pending.sublist(0, alignedLen));
+              pending.removeRange(0, alignedLen);
+              final counter = computeCtrCounterAtBlock(nonce, blockIndex);
+              blockIndex += alignedLen ~/ 16;
+              final encrypted = await _cipher.encrypt(
+                slice,
+                secretKey: masterKey,
+                nonce: counter,
+              );
+              sink!.add(encrypted.cipherText);
+              macSink.add(encrypted.cipherText);
+              processedBytes += alignedLen;
+
+              final nowMs = DateTime.now().millisecondsSinceEpoch;
+              if (nowMs - lastNotifyMs >= 180) {
+                lastNotifyMs = nowMs;
+                final progress = totalHint > 0
+                    ? (processedBytes / totalHint).clamp(0.0, 0.99)
+                    : 0.5;
+                _activeTasks[track.id] = DownloadTaskState(
+                  track: track,
+                  progress: progress,
+                  status: 'encrypting',
+                );
+                notifyListeners();
+              }
+            }
+          }
+
+          final request = http.Request('GET', resolved.uri);
+          request.headers.addAll(headers);
+          final streamed = await client.send(request).timeout(
+                const Duration(seconds: 18),
+              );
+
+          final contentType =
+              (streamed.headers['content-type'] ?? '').toLowerCase();
+          if (contentType.contains('mpegurl') ||
+              contentType.contains('text/html') ||
+              contentType.contains('text/plain')) {
+            throw StateError('Non-audio response ($contentType)');
+          }
+
+          if (streamed.statusCode == 200 || streamed.statusCode == 206) {
+            final totalBytes = streamed.contentLength ?? 0;
+            await for (final chunk in streamed.stream.timeout(
+              const Duration(seconds: 22),
+            )) {
+              if (_cancelFlags[track.id] == true) {
+                throw StateError('Cancelled');
+              }
+              await writeChunk(chunk, totalBytes);
+            }
+          } else if (streamed.statusCode == 403 ||
+              streamed.statusCode == 416 ||
+              streamed.statusCode == 503) {
+            // Chunked Range fallback (bypasses single-GET throttling/403 on googlevideo.com).
+            const chunkSize = 512 * 1024;
+            var offset = 0;
+            var totalSize = 0;
+            while (true) {
+              if (_cancelFlags[track.id] == true) {
+                throw StateError('Cancelled');
+              }
+              final rangeReq = http.Request('GET', resolved.uri);
+              rangeReq.headers.addAll(headers);
+              rangeReq.headers['Range'] =
+                  'bytes=$offset-${offset + chunkSize - 1}';
+              final rResp = await client.send(rangeReq).timeout(
+                    const Duration(seconds: 18),
+                  );
+              if (rResp.statusCode != 200 && rResp.statusCode != 206) {
+                throw StateError('Download failed (HTTP ${rResp.statusCode})');
+              }
+              final cRange = rResp.headers['content-range'] ?? '';
+              final slashIdx = cRange.indexOf('/');
+              if (slashIdx != -1) {
+                totalSize =
+                    int.tryParse(cRange.substring(slashIdx + 1).trim()) ??
+                        totalSize;
+              }
+              final bytes = await rResp.stream
+                  .toBytes()
+                  .timeout(const Duration(seconds: 22));
+              if (bytes.isEmpty) break;
+              await writeChunk(bytes, totalSize);
+              offset += bytes.length;
+              if (rResp.statusCode == 200 ||
+                  (totalSize > 0 && offset >= totalSize) ||
+                  bytes.length < chunkSize) {
+                break;
+              }
+            }
+          } else {
+            throw StateError('Download failed (HTTP ${streamed.statusCode})');
+          }
+
+          if (pending.isNotEmpty) {
+            final counter = computeCtrCounterAtBlock(nonce, blockIndex);
+            final encrypted = await _cipher.encrypt(
+              Uint8List.fromList(pending),
+              secretKey: masterKey,
+              nonce: counter,
+            );
+            sink.add(encrypted.cipherText);
+            macSink.add(encrypted.cipherText);
+            processedBytes += pending.length;
+          }
+
+          // Reject tiny/corrupted responses (error bodies, empty streams, stub files).
+          if (processedBytes < 16384) {
+            throw StateError('Incomplete audio ($processedBytes bytes)');
+          }
+
+          await sink.flush();
+          await sink.close();
+          sink = null;
+          macSink.close();
+          finalMac = await macSink.mac();
+          finalNonce = nonce;
+          resolvedMimeType = resolved.mimeType ?? 'audio/mp4';
+          succeeded = true;
+          break;
+        } catch (e) {
+          if (_cancelFlags[track.id] == true) rethrow;
+          lastFailure = e;
+          debugPrint(
+            '[ZyloDownload] Attempt ${attempt + 1}/$maxAttempts failed for "${track.title}": $e',
+          );
+          try {
+            await sink?.close();
+          } catch (_) {}
+          sink = null;
+          resolver.invalidate(track.id);
+          await Future<void>.delayed(const Duration(milliseconds: 350));
         }
       }
 
-      // Encrypt remaining trailing bytes (< 16 bytes).
-      if (pending.isNotEmpty) {
-        final counter = computeCtrCounterAtBlock(nonce, blockIndex);
-        final encrypted = await _cipher.encrypt(
-          Uint8List.fromList(pending),
-          secretKey: masterKey,
-          nonce: counter,
-        );
-        sink.add(encrypted.cipherText);
-        macSink.add(encrypted.cipherText);
-        processedBytes += pending.length;
+      if (!succeeded || finalNonce == null || finalMac == null) {
+        throw lastFailure ?? StateError('All download attempts failed');
       }
-
-      await sink.flush();
-      await sink.close();
-      sink = null;
-      macSink.close();
-      final mac = await macSink.mac();
 
       // Cache encrypted artwork & LRCLIB lyrics for Airplane Mode playback.
       final artPath = await _downloadEncryptedArt(track, safeId, masterKey);
@@ -366,10 +477,10 @@ class OfflineVaultService extends ChangeNotifier {
       final entry = OfflineTrackEntry(
         track: track,
         filePath: outPath,
-        nonceBase64: base64Encode(nonce),
-        hmacBase64: base64Encode(mac.bytes),
+        nonceBase64: base64Encode(finalNonce),
+        hmacBase64: base64Encode(finalMac.bytes),
         sizeBytes: processedBytes,
-        mimeType: resolved.mimeType ?? 'audio/mp4',
+        mimeType: resolvedMimeType ?? 'audio/mp4',
         qualityLabel: 'Offline • Encrypted',
         downloadedAt: DateTime.now(),
         artFilePath: artPath,
@@ -382,6 +493,7 @@ class OfflineVaultService extends ChangeNotifier {
       _onDownloadLogged?.call(track, tier.key);
       notifyListeners();
     } catch (e) {
+      debugPrint('[ZyloDownload] Final failure for "${track.title}": $e');
       try {
         await sink?.close();
         if (await outFile.exists()) await outFile.delete();

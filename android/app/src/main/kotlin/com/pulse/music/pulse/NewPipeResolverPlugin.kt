@@ -217,21 +217,27 @@ class NewPipeResolverPlugin : MethodChannel.MethodCallHandler {
         highQuality: Boolean,
     ): AudioStream? {
         if (streams.isEmpty()) return null
+        // Prefer direct downloadable audio files over HLS .m3u8 playlists (fixes offline downloads too).
+        val direct = streams.filterNot {
+            it.content.lowercase(Locale.ROOT).contains(".m3u8") ||
+                (it.format?.mimeType ?: "").lowercase(Locale.ROOT).contains("mpegurl")
+        }
+        val basePool = if (direct.isNotEmpty()) direct else streams
         if (highQuality) {
             // Prefer Opus itag 251 (48 kHz VBR), then any Opus, then M4A itag 140, then highest bitrate.
-            streams.firstOrNull { it.itag == 251 }?.let { return it }
-            streams.filter {
+            basePool.firstOrNull { it.itag == 251 }?.let { return it }
+            basePool.filter {
                 (it.codec ?: "").lowercase(Locale.ROOT).contains("opus") ||
                     (it.format?.mimeType ?: "").lowercase(Locale.ROOT).contains("webm")
             }.maxByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: it.bitrate }?.let { return it }
-            streams.firstOrNull { it.itag == 140 }?.let { return it }
-            return streams.maxByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: it.bitrate }
+            basePool.firstOrNull { it.itag == 140 }?.let { return it }
+            return basePool.maxByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: it.bitrate }
         }
-        val reliable = streams.filter {
+        val reliable = basePool.filter {
             val kbps = it.averageBitrate.takeIf { b -> b > 0 } ?: (it.bitrate / 1000)
             kbps >= 40
         }
-        val pool = if (reliable.isNotEmpty()) reliable else streams
+        val pool = if (reliable.isNotEmpty()) reliable else basePool
         return pool.minByOrNull { it.averageBitrate.takeIf { b -> b > 0 } ?: it.bitrate }
     }
 
@@ -249,6 +255,20 @@ class NewPipeResolverPlugin : MethodChannel.MethodCallHandler {
         val uploaderNorm = normalize(rawUploader.replace("- Topic", ""))
         val titleLower = rawTitle.lowercase(Locale.ROOT)
         val uploaderLower = rawUploader.lowercase(Locale.ROOT)
+
+        // Hard-reject alternate versions (Female Version, cover, slowed, remix, etc.)
+        // unless the user's track title/artist explicitly asks for them.
+        val unwanted = listOf(
+            "cover", "slowed", "reverb", "8d", "live", "karaoke", "instrumental",
+            "nightcore", "sped up", "speed up", "bass boosted", "reaction", "parody",
+            "lofi", "lo-fi", "lo fi", "remix", "female version", "male version",
+            "reprise", "unplugged", "acoustic", "sad version",
+        )
+        for (term in unwanted) {
+            if (titleLower.contains(term) && !userTextLower.contains(term)) {
+                return -999.0
+            }
+        }
 
         var score = 0.0
         if (targetTitleNorm.isNotEmpty()) {
@@ -286,26 +306,15 @@ class NewPipeResolverPlugin : MethodChannel.MethodCallHandler {
 
         if (durationSeconds > 0 && item.duration > 0) {
             val diff = abs(item.duration.toInt() - durationSeconds)
+            if (diff > 30) return -999.0
             score += when {
                 diff <= 3 -> 55.0
                 diff <= 8 -> 40.0
                 diff <= 18 -> 15.0
-                diff <= 35 -> -15.0
-                else -> -70.0
+                else -> -20.0
             }
         }
 
-        val unwanted = listOf(
-            "cover", "slowed", "reverb", "8d", "live", "karaoke", "instrumental",
-            "nightcore", "sped up", "speed up", "bass boosted", "reaction", "parody",
-            "lofi", "lo-fi", "lo fi", "remix", "female version", "male version",
-            "reprise", "unplugged", "acoustic", "sad version",
-        )
-        for (term in unwanted) {
-            if (titleLower.contains(term) && !userTextLower.contains(term)) {
-                score -= 65.0
-            }
-        }
         return score
     }
 

@@ -24,11 +24,9 @@ const sc = new Soundcloud();
 
 const SAAVN_MIRRORS = [
   'https://jiosavan-api-with-playlist.vercel.app/api/search/songs',
-  'https://saavn.sumit.co/api/search/songs',
 ];
 const SAAVN_SONG_BASES = [
   'https://jiosavan-api-with-playlist.vercel.app/api/songs',
-  'https://saavn.sumit.co/api/songs',
 ];
 const SAAVN_DIRECT_API = 'https://www.jiosaavn.com/api.php';
 
@@ -163,23 +161,23 @@ function scoreTrackMatch({ candTitle, candArtists, candAlbum = '', durSec = 0, h
     score += 25;
   }
 
-  if (durSec > 0 && targetDur > 0) {
-    const diff = Math.abs(durSec - targetDur);
-    if (diff <= 2) score += 65;
-    else if (diff <= 5) score += 50;
-    else if (diff <= 12) score += relaxed ? 25 : 18;
-    else if (diff <= 25) score += relaxed ? 0 : -25;
-    else score -= relaxed ? 45 : 90;
-  }
-
-  if (has320) score += 6;
-
   const rawLower = `${String(candTitle).toLowerCase()} ${String(candAlbum).toLowerCase()}`;
   for (const term of UNWANTED_MODIFIERS) {
     if (rawLower.includes(term) && !userText.includes(term)) {
-      score -= relaxed ? 55 : 95;
+      return { score: -999, artistMatched: false };
     }
   }
+
+  if (durSec > 0 && targetDur > 0) {
+    const diff = Math.abs(durSec - targetDur);
+    if (diff > 25) return { score: -999, artistMatched: false };
+    if (diff <= 2) score += 65;
+    else if (diff <= 5) score += 50;
+    else if (diff <= 12) score += relaxed ? 25 : 18;
+    else score += relaxed ? 0 : -25;
+  }
+
+  if (has320) score += 6;
   return { score, artistMatched };
 }
 
@@ -541,7 +539,7 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.27', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.28', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [

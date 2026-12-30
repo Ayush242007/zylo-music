@@ -26,12 +26,10 @@ class SaavnAudioResolver implements AudioSourceResolver {
   static const String _directApiBase = 'https://www.jiosaavn.com/api.php';
   static const List<String> _mirrorEndpoints = [
     'https://jiosavan-api-with-playlist.vercel.app/api/search/songs',
-    'https://saavn.sumit.co/api/search/songs',
   ];
 
   static const List<String> _mirrorSongByIdBases = [
     'https://jiosavan-api-with-playlist.vercel.app/api/songs',
-    'https://saavn.sumit.co/api/songs',
   ];
 
   static const List<String> _unwantedModifiers = [
@@ -627,30 +625,33 @@ class SaavnAudioResolver implements AudioSourceResolver {
       score += 25;
     }
 
+    final rawLower = '${candidateTitleRaw.toLowerCase()} ${candidateAlbumRaw.toLowerCase()}';
+    for (final term in _unwantedModifiers) {
+      if (rawLower.contains(term) && !userText.contains(term)) {
+        // NEVER accept a Female Version / Cover / Remix / Slowed / Reprise
+        // as a fallback for the original studio track!
+        return (score: -999, artistMatched: false);
+      }
+    }
+
     if (durSec > 0 && track.duration > Duration.zero) {
       final diff = (durSec - track.duration.inSeconds).abs();
+      if (diff > 25) {
+        return (score: -999, artistMatched: false);
+      }
       if (diff <= 2) {
         score += 65;
       } else if (diff <= 5) {
         score += 50;
       } else if (diff <= 12) {
         score += relaxed ? 25 : 18;
-      } else if (diff <= 25) {
-        score += relaxed ? 0 : -25;
       } else {
-        score -= relaxed ? 45 : 90;
+        score += relaxed ? 0 : -25;
       }
     }
 
     // Tiny tie-breaker only (never overrides wrong artist or wrong duration).
     if (has320) score += 6;
-
-    final rawLower = '${candidateTitleRaw.toLowerCase()} ${candidateAlbumRaw.toLowerCase()}';
-    for (final term in _unwantedModifiers) {
-      if (rawLower.contains(term) && !userText.contains(term)) {
-        score -= relaxed ? 55 : 95;
-      }
-    }
     return (score: score, artistMatched: artistMatched);
   }
 

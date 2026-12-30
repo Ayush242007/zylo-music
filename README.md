@@ -1,23 +1,24 @@
 # Zylo Music Player
 
 [![Author](https://img.shields.io/badge/Author-ayushtarani-fa2d48?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ayush242007)
-[![Version](https://img.shields.io/badge/Version-v1.2.0%2B13-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Android%207.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/Ayush242007/zylo-music/releases/latest)
-[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v1.0.27-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
+[![Version](https://img.shields.io/badge/Version-v1.2.1%2B14-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
+[![Platform](https://img.shields.io/badge/Android%20%7C%20iOS%20IPA-7.0%2B%20%7C%2015%2B-3ddc84?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Ayush242007/zylo-music/releases/latest)
+[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v1.0.28-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
 
-> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.2.0+13`) and iPhone Safari Web PWA (`web_app/`, `v1.0.27`).
+> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v1.2.1+14`), iOS IPA (built automatically via GitHub Actions macOS), and iPhone Safari Web PWA (`web_app/`, `v1.0.28`).
 
 ## Download & Auto-Update
 
-- **Latest Release APK:** **[Download Zylo v1.2.0](https://github.com/Ayush242007/zylo-music/releases/latest)** (Android 7.0+ / minSdk 24)
+- **Latest Release (Android APK & iOS IPA):** **[GitHub Releases](https://github.com/Ayush242007/zylo-music/releases/latest)** *(iOS `.ipa` can be sideloaded via AltStore / SideStore / Sideloadly)*
 - **iPhone Safari / Web PWA:** **[https://zylo-music.cloud.run](https://zylo-music.cloud.run)** *(Tap Share → Add to Home Screen)*
 - **In-App Updates:** Starting with **v1.1.0+12**, Zylo checks GitHub Releases automatically on launch (and via **Settings → App Updates → Check for Updates**). Whenever a newer release APK is published on GitHub, users see an **Update Available** sheet right inside the app, download with live progress, and install **in-place** without losing playlists, likes, or listening taste!
 
-## What's New in v1.2.0+13 (Web v1.0.27)
+## What's New in v1.2.1+14 (Web v1.0.28)
 
-- **Infinite Skip-Adaptive Smart Play** — Suggestions never stop after 6 songs! Uses organic seed rotation, 2nd-hop Deezer related-artist expansion, and a trending chart safety net to keep queuing fresh matching-vibe tracks forever. Skipping a song early automatically removes upcoming unplayed tracks by that artist (preserving Liked Songs), records a short-term avoid penalty (cleared if you play/like them later), and immediately refills the queue.
-- **Apple Music–Style Dual-Deck AutoMix Blend** — Real dual-deck (`_deckA` / `_deckB`) engine on Android (and dual-`<audio>` engine on Web foreground) silently pre-buffers the next track ~20s early and performs a smooth **equal-power `cos`/`sin` crossfade** with zero silent gap between songs. Wired directly to **Settings → Playback Transitions** (`Off`, `Gapless`, `Simple Crossfade 1–12s`, and `AI AutoMix`: `Subtle` / `Balanced` / `DJ Blend`) with a live `"Mixing into …"` badge in Now Playing.
-- **Also included from v1.1.0:** In-app GitHub Releases self-updater, Smart Play taste-learning radio, true Fisher–Yates Shuffle Play, and floating blurred long-press icon popup.
+- **Exact Original Song Matching (fixes `"Safar"` & alternate versions):** Hard-rejects unrequested `Female Version` / `Cover` / `Slowed` / `Remix` / `Reprise` / `Lofi` / `>25s` duration mismatches across Saavn, YouTube/NewPipe, and Web. Tracks with a known `youtubeVideoId` now prioritize YouTube/NewPipe first so fuzzy Saavn matches can never hijack imported playlist songs. Removed dead `saavn.sumit.co` mirror.
+- **Resilient Offline Downloads (3-attempt retry + Range chunking):** Automatically retries failed playlist downloads up to 3 times switching between sources (`Saavn ↔ YouTube`), adds proper browser `User-Agent`, rejects `.m3u8`/HTML stubs, supports 512 KB `Range` chunked downloads for throttled/403 streams, and verifies minimum audio size.
+- **Native iOS `.ipa` Auto-Build:** GitHub Actions macOS workflow (`.github/workflows/build-ios-ipa.yml`) compiles `Zylo-v*-ayushtarani.ipa` and attaches both `.ipa` and `.apk` assets straight to the GitHub Release.
+- **Also included from v1.2.0:** Infinite skip-adaptive Smart Play, dual-deck equal-power AutoMix blend, in-app GitHub Releases updater, Fisher–Yates Shuffle Play, and floating blurred long-press popup.
 
 ## Features
 
