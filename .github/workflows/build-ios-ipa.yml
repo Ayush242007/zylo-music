@@ -67,8 +67,16 @@ jobs:
           fi
           rm -rf build/ipa Payload
           mkdir -p Payload build/ipa
-          cp -r "$APP_PATH" Payload/
-          zip -qry "build/ipa/${{ steps.version.outputs.ipa_name }}" Payload
+          ditto "$APP_PATH" Payload/Runner.app
+          # Ensure main app and all embedded framework binaries have executable permissions
+          chmod 755 Payload/Runner.app/Runner
+          for fw in Payload/Runner.app/Frameworks/*.framework; do
+            name=$(basename "$fw" .framework)
+            if [ -f "$fw/$name" ]; then
+              chmod 755 "$fw/$name"
+            fi
+          done
+          ditto -c -k --norsrc --keepParent Payload "build/ipa/${{ steps.version.outputs.ipa_name }}"
           rm -rf Payload
           ls -lh "build/ipa/${{ steps.version.outputs.ipa_name }}"
           shasum -a 256 "build/ipa/${{ steps.version.outputs.ipa_name }}"
