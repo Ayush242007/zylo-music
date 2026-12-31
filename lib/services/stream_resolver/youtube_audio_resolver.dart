@@ -176,7 +176,7 @@ class YouTubeAudioResolver implements AudioSourceResolver {
       }
     }
 
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
     final deadline = DateTime.now().add(
       Duration(milliseconds: isIOS ? 12000 : 5500),
     );
@@ -918,9 +918,10 @@ class YouTubeAudioResolver implements AudioSourceResolver {
   }) {
     if (streams.isEmpty) return null;
 
-    // iOS AVPlayer CANNOT decode WebM/Opus audioOnly streams (itag 249/250/251).
-    // Strictly keep MP4/M4A/AAC streams on iOS in BOTH High Quality & Data Saver!
-    final poolAll = Platform.isIOS
+    // Apple AVPlayer (iOS & macOS) CANNOT decode WebM/Opus audioOnly streams (itag 249/250/251).
+    // Strictly keep MP4/M4A/AAC streams on Apple platforms in BOTH High Quality & Data Saver!
+    final isApple = Platform.isIOS || Platform.isMacOS;
+    final poolAll = isApple
         ? streams.where((s) {
             final container = s.container.name.toLowerCase();
             final codec = s.audioCodec.toLowerCase();
@@ -937,7 +938,7 @@ class YouTubeAudioResolver implements AudioSourceResolver {
 
     if (isHighQuality) {
       // High Quality: prioritize itag 251 (Opus/WebM, 48 kHz VBR) over itag 140 (128k AAC) on Android.
-      if (!Platform.isIOS) {
+      if (!isApple) {
         final itag251 = poolAll.where((s) => s.tag == 251).toList();
         if (itag251.isNotEmpty) return itag251.first;
         final opus = poolAll

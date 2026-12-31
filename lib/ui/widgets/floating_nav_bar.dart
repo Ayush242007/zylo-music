@@ -67,7 +67,7 @@ class FloatingNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
     final blurSigma = isIOS ? 28.0 : 8.0;
 
     return RepaintBoundary(

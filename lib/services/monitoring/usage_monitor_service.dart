@@ -116,6 +116,10 @@ class UsageMonitorService extends ChangeNotifier {
         final info = await _deviceInfo.iosInfo;
         _deviceModel = info.utsname.machine;
         _osVersion = 'iOS ${info.systemVersion}';
+      } else if (Platform.isMacOS) {
+        final info = await _deviceInfo.macOsInfo;
+        _deviceModel = info.model;
+        _osVersion = 'macOS ${info.osRelease}';
       }
     } catch (_) {}
   }

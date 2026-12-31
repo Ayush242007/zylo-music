@@ -1,0 +1,106 @@
+name: Build macOS DMG (Zylo)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'macos/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/build-macos-dmg.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-dmg:
+    name: Build macOS DMG (Zylo)
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          flutter-version: '3.50.0'
+          cache: true
+
+      - name: Read app version
+        id: version
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | sed 's/version:[[:space:]]*//' | cut -d'+' -f1)
+          echo "app_version=$VER" >> "$GITHUB_OUTPUT"
+          echo "dmg_name=Zylo-v${VER}-ayushtarani.dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare placeholder .env (no secrets)
+        run: |
+          if [ ! -f .env ]; then
+            cp .env.example .env
+          fi
+
+      - name: Install Dart & Flutter dependencies
+        run: |
+          flutter --version
+          flutter pub get
+
+      - name: Precache macOS engine & build release (.app)
+        run: |
+          flutter precache --macos
+          flutter config --enable-macos-desktop
+          flutter build macos --release
+
+      - name: Ad-hoc sign & package DMG installer
+        run: |
+          APP_PATH="build/macos/Build/Products/Release/Zylo.app"
+          if [ ! -d "$APP_PATH" ]; then
+            APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)
+          fi
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built macOS .app not found!"
+            ls -la build/macos/Build/Products/Release || true
+            exit 1
+          fi
+          echo "Found app bundle: $APP_PATH"
+
+          # Ad-hoc sign with Release entitlements so Apple Silicon executes cleanly
+          ENT="macos/Runner/Release.entitlements"
+          codesign --force --deep --sign - --entitlements "$ENT" "$APP_PATH" || \
+            codesign --force --deep --sign - "$APP_PATH"
+
+          # Stage DMG contents with Applications drag-install symlink
+          rm -rf build/dmg build/dmg_stage
+          mkdir -p build/dmg build/dmg_stage
+          ditto "$APP_PATH" build/dmg_stage/Zylo.app
+          ln -s /Applications build/dmg_stage/Applications
+
+          DMG_OUT="build/dmg/${{ steps.version.outputs.dmg_name }}"
+          hdiutil create -volname "Zylo" -srcfolder build/dmg_stage -ov -format UDZO "$DMG_OUT"
+          rm -rf build/dmg_stage
+
+          ls -lh "$DMG_OUT"
+          shasum -a 256 "$DMG_OUT"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zylo-macOS-DMG-v${{ steps.version.outputs.app_version }}
+          path: build/dmg/${{ steps.version.outputs.dmg_name }}
+          retention-days: 90
+
+      - name: Attach DMG to matching GitHub Release (if exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${{ steps.version.outputs.app_version }}"
+          DMG="build/dmg/${{ steps.version.outputs.dmg_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$DMG" --clobber
+            echo "Attached $DMG to release $TAG!"
+          else
+            echo "Release $TAG not found; DMG is available in Actions Artifacts."
+          fi

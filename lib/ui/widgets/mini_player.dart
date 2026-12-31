@@ -35,7 +35,7 @@ class MiniPlayer extends StatelessWidget {
         context.select<PlayerController, String?>((p) => p.errorMessage);
     final isPlaying = context.select<PlayerController, bool>((p) => p.isPlaying);
     final player = context.read<PlayerController>();
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
     final blurSigma = isIOS ? 26.0 : 8.0;
 
     return GestureDetector(

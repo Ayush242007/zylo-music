@@ -70,7 +70,7 @@ class HybridAudioResolver implements AudioSourceResolver {
         (quality == AudioQuality.high
             ? QualityTier.highQuality
             : QualityTier.dataSaver);
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
 
     // When the track already has an exact youtubeVideoId (e.g. imported from YouTube
     // Music playlist like "Safar" = zfWlGsiFDzk), prefer YouTube first so fuzzy

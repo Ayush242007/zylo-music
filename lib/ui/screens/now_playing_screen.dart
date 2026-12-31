@@ -94,7 +94,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       (l) => l.isLiked(track.id),
     );
 
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
     final dragCornerRadius =
         isIOS ? (_dismissDragOffset / 260.0).clamp(0.0, 1.0) * 36.0 : 0.0;
 
@@ -490,7 +490,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              isIOS ? 'iPhone' : 'This Device',
+                              Platform.isMacOS
+                                  ? 'MacBook'
+                                  : (Platform.isIOS ? 'iPhone' : 'This Device'),
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.55),
                                 fontSize: 12.5,

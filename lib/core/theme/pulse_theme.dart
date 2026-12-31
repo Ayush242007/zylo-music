@@ -40,7 +40,7 @@ class PulseTheme {
 
   static ThemeData darkTheme() {
     final base = ThemeData.dark(useMaterial3: true);
-    final isIOS = Platform.isIOS;
+    final isIOS = Platform.isIOS || Platform.isMacOS;
     return base.copyWith(
       brightness: Brightness.dark,
       scaffoldBackgroundColor: background,
@@ -62,6 +62,7 @@ class PulseTheme {
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
           TargetPlatform.android: ZoomPageTransitionsBuilder(),
         },
       ),
