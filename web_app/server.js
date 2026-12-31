@@ -120,7 +120,7 @@ function hasKnownArtist(raw) {
   return s.length > 0 && s !== 'unknown artist';
 }
 
-function scoreTrackMatch({ candTitle, candArtists, candAlbum = '', durSec = 0, has320 = false, targetTitle, targetArtist, targetAlbum = '', targetDur = 0, relaxed = false }) {
+function scoreTrackMatch({ candTitle, candArtists, candAlbum = '', durSec = 0, has320 = false, targetTitle, targetArtist, targetAlbum = '', targetDur = 0, relaxed = false, allowArtistInTitle = false }) {
   const tTitle = normalizeText(stripSubtitle(targetTitle));
   const cTitle = normalizeText(stripSubtitle(candTitle));
   const cArt = normalizeText(candArtists);
@@ -140,16 +140,21 @@ function scoreTrackMatch({ candTitle, candArtists, candAlbum = '', durSec = 0, h
     if (qToks.size && cToks.size) {
       let overlap = 0;
       for (const w of qToks) if (cToks.has(w)) overlap += 1;
-      score += (overlap / qToks.size) >= 0.75 ? (relaxed ? 38 : 16) : -60;
+      if ((overlap / qToks.size) >= 0.75) {
+        score += relaxed ? 38 : 16;
+      } else {
+        // Never allow a completely different song title to win via duration/artist coincidence
+        return { score: -999, artistMatched: false };
+      }
     } else {
-      score -= 60;
+      return { score: -999, artistMatched: false };
     }
   }
 
   let artistMatched = false;
   let matchedCount = 0;
   for (const tok of artistTokens) {
-    if (containsWholePhrase(cArt, tok) || (relaxed && containsWholePhrase(cTitle, tok))) {
+    if (containsWholePhrase(cArt, tok) || (allowArtistInTitle && containsWholePhrase(cTitle, tok))) {
       artistMatched = true;
       matchedCount += 1;
     }
@@ -769,7 +774,7 @@ async function resolveYouTubeEmbed({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.31', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.32', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
