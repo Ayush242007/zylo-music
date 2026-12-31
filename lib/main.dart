@@ -69,6 +69,7 @@ Future<void> main() async {
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
+      statusBarBrightness: Brightness.dark,
       statusBarIconBrightness: Brightness.light,
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarIconBrightness: Brightness.light,
@@ -214,18 +215,20 @@ Future<void> main() async {
     }),
   );
 
-  // Silent non-blocking update check against GitHub Releases (no tokens/passwords needed)
-  unawaited(
-    Future<void>.delayed(const Duration(seconds: 3)).then((_) async {
-      final update = await otaUpdateService.checkForUpdates(manual: false);
-      if (update != null) {
-        final ctx = ZyloApp.navKey.currentContext;
-        if (ctx != null && ctx.mounted) {
-          await showUpdateSheet(ctx, update);
+  // Silent non-blocking Android APK update check against GitHub Releases
+  if (Platform.isAndroid) {
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 3)).then((_) async {
+        final update = await otaUpdateService.checkForUpdates(manual: false);
+        if (update != null) {
+          final ctx = ZyloApp.navKey.currentContext;
+          if (ctx != null && ctx.mounted) {
+            await showUpdateSheet(ctx, update);
+          }
         }
-      }
-    }),
-  );
+      }),
+    );
+  }
 
   runApp(
     MultiProvider(
@@ -291,6 +294,13 @@ class ZyloApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: PulseTheme.darkTheme(),
+      scrollBehavior: Platform.isIOS
+          ? const ScrollBehavior().copyWith(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+            )
+          : null,
       home: rootScreen,
     );
   }

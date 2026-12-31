@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Design tokens and dark theme heavily inspired by Apple Music.
@@ -37,6 +40,7 @@ class PulseTheme {
 
   static ThemeData darkTheme() {
     final base = ThemeData.dark(useMaterial3: true);
+    final isIOS = Platform.isIOS;
     return base.copyWith(
       brightness: Brightness.dark,
       scaffoldBackgroundColor: background,
@@ -52,7 +56,15 @@ class PulseTheme {
         onSurface: textPrimary,
         error: Color(0xFFFF453A),
       ),
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: isIOS ? NoSplash.splashFactory : InkSparkle.splashFactory,
+      highlightColor:
+          isIOS ? Colors.white.withValues(alpha: 0.06) : Colors.transparent,
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: ZoomPageTransitionsBuilder(),
+        },
+      ),
       dividerColor: hairline,
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.transparent,

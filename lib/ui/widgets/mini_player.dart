@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'dart:ui';
 
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -32,28 +35,49 @@ class MiniPlayer extends StatelessWidget {
         context.select<PlayerController, String?>((p) => p.errorMessage);
     final isPlaying = context.select<PlayerController, bool>((p) => p.isPlaying);
     final player = context.read<PlayerController>();
+    final isIOS = Platform.isIOS;
+    final blurSigma = isIOS ? 26.0 : 8.0;
 
     return GestureDetector(
-      onTap: onExpand,
+      onTap: () {
+        HapticFeedback.lightImpact();
+        onExpand();
+      },
       onVerticalDragEnd: (details) {
         if ((details.primaryVelocity ?? 0) < -180) {
+          HapticFeedback.lightImpact();
           onExpand();
+        }
+      },
+      onHorizontalDragEnd: (details) {
+        final vx = details.primaryVelocity ?? 0;
+        if (vx < -280) {
+          HapticFeedback.mediumImpact();
+          player.skipNext();
+        } else if (vx > 280) {
+          HapticFeedback.mediumImpact();
+          player.skipPrevious();
         }
       },
       child: RepaintBoundary(
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(isIOS ? 22 : 20),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+            filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
             child: Container(
               height: 64,
               decoration: BoxDecoration(
                 color: Color.alphaBlend(
-                  accentColor.withValues(alpha: 0.24),
-                  const Color(0xDC1C1C20),
+                  accentColor.withValues(alpha: isIOS ? 0.28 : 0.24),
+                  isIOS ? const Color(0xBF1C1C22) : const Color(0xDC1C1C20),
                 ),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: PulseTheme.glassBorder, width: 0.8),
+                borderRadius: BorderRadius.circular(isIOS ? 22 : 20),
+                border: Border.all(
+                  color: isIOS
+                      ? Colors.white.withValues(alpha: 0.22)
+                      : PulseTheme.glassBorder,
+                  width: isIOS ? 0.65 : 0.8,
+                ),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.40),
@@ -110,35 +134,52 @@ class MiniPlayer extends StatelessWidget {
                           ),
                         ),
                         if (isLoading)
-                          const Padding(
-                            padding: EdgeInsets.all(10),
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            ),
+                          Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: isIOS
+                                ? const CupertinoActivityIndicator(
+                                    color: Colors.white,
+                                    radius: 10,
+                                  )
+                                : const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  ),
                           )
                         else
                           IconButton(
                             icon: Icon(
-                              isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 30,
+                              isIOS
+                                  ? (isPlaying
+                                      ? CupertinoIcons.pause_fill
+                                      : CupertinoIcons.play_fill)
+                                  : (isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded),
+                              size: isIOS ? 24 : 30,
                               color: Colors.white,
                             ),
-                            onPressed: player.togglePlayPause,
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              player.togglePlayPause();
+                            },
                           ),
                         IconButton(
-                          icon: const Icon(
-                            Icons.fast_forward_rounded,
-                            size: 26,
+                          icon: Icon(
+                            isIOS
+                                ? CupertinoIcons.forward_fill
+                                : Icons.fast_forward_rounded,
+                            size: isIOS ? 22 : 26,
                             color: Colors.white,
                           ),
-                          onPressed: player.skipNext,
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            player.skipNext();
+                          },
                         ),
                       ],
                     ),

@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -90,6 +94,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       (l) => l.isLiked(track.id),
     );
 
+    final isIOS = Platform.isIOS;
+    final dragCornerRadius =
+        isIOS ? (_dismissDragOffset / 260.0).clamp(0.0, 1.0) * 36.0 : 0.0;
+
     return GestureDetector(
       onVerticalDragUpdate: (details) {
         if (!_showLyrics && details.delta.dy > 0) {
@@ -101,6 +109,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       },
       onVerticalDragEnd: (details) {
         if (_dismissDragOffset > 95 || (details.primaryVelocity ?? 0) > 650) {
+          HapticFeedback.lightImpact();
           Navigator.pop(context);
         } else {
           setState(() => _dismissDragOffset = 0);
@@ -108,7 +117,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       },
       child: Transform.translate(
         offset: Offset(0, _dismissDragOffset),
-        child: Scaffold(
+        child: ClipRRect(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(dragCornerRadius),
+          ),
+          child: Scaffold(
           backgroundColor: Colors.black,
           body: AmbientMeshBackground(
             colors: ambientColors,
@@ -254,7 +267,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             ),
                           ),
                           IconButton(
-                            onPressed: () => lib.toggleLike(track),
+                            onPressed: () {
+                              HapticFeedback.mediumImpact();
+                              lib.toggleLike(track);
+                            },
                             icon: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 200),
                               transitionBuilder: (child, anim) =>
@@ -344,19 +360,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       children: [
                         IconButton(
                           iconSize: 24,
-                          onPressed: player.toggleShuffle,
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            player.toggleShuffle();
+                          },
                           icon: Icon(
-                            Icons.shuffle_rounded,
+                            isIOS
+                                ? CupertinoIcons.shuffle
+                                : Icons.shuffle_rounded,
                             color: shuffleEnabled
                                 ? PulseTheme.accentSoft
                                 : Colors.white.withValues(alpha: 0.55),
                           ),
                         ),
                         IconButton(
-                          iconSize: 44,
-                          onPressed: player.skipPrevious,
-                          icon: const Icon(
-                            Icons.fast_rewind_rounded,
+                          iconSize: isIOS ? 36 : 44,
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            player.skipPrevious();
+                          },
+                          icon: Icon(
+                            isIOS
+                                ? CupertinoIcons.backward_fill
+                                : Icons.fast_rewind_rounded,
                             color: Colors.white,
                           ),
                         ),
@@ -364,43 +390,67 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           width: 72,
                           height: 72,
                           child: isLoading
-                              ? const Center(
-                                  child: SizedBox(
-                                    width: 34,
-                                    height: 34,
-                                    child: CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 3,
-                                    ),
-                                  ),
+                              ? Center(
+                                  child: isIOS
+                                      ? const CupertinoActivityIndicator(
+                                          color: Colors.white,
+                                          radius: 16,
+                                        )
+                                      : const SizedBox(
+                                          width: 34,
+                                          height: 34,
+                                          child: CircularProgressIndicator(
+                                            color: Colors.white,
+                                            strokeWidth: 3,
+                                          ),
+                                        ),
                                 )
                               : IconButton(
-                                  iconSize: 64,
+                                  iconSize: isIOS ? 54 : 64,
                                   padding: EdgeInsets.zero,
-                                  onPressed: player.togglePlayPause,
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    player.togglePlayPause();
+                                  },
                                   icon: Icon(
-                                    isPlaying
-                                        ? Icons.pause_circle_filled_rounded
-                                        : Icons.play_circle_filled_rounded,
+                                    isIOS
+                                        ? (isPlaying
+                                            ? CupertinoIcons.pause_fill
+                                            : CupertinoIcons.play_fill)
+                                        : (isPlaying
+                                            ? Icons.pause_circle_filled_rounded
+                                            : Icons.play_circle_filled_rounded),
                                     color: Colors.white,
                                   ),
                                 ),
                         ),
                         IconButton(
-                          iconSize: 44,
-                          onPressed: player.skipNext,
-                          icon: const Icon(
-                            Icons.fast_forward_rounded,
+                          iconSize: isIOS ? 36 : 44,
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            player.skipNext();
+                          },
+                          icon: Icon(
+                            isIOS
+                                ? CupertinoIcons.forward_fill
+                                : Icons.fast_forward_rounded,
                             color: Colors.white,
                           ),
                         ),
                         IconButton(
                           iconSize: 24,
-                          onPressed: player.cycleRepeatMode,
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            player.cycleRepeatMode();
+                          },
                           icon: Icon(
-                            repeatMode == RepeatModeOption.one
-                                ? Icons.repeat_one_rounded
-                                : Icons.repeat_rounded,
+                            isIOS
+                                ? (repeatMode == RepeatModeOption.one
+                                    ? CupertinoIcons.repeat_1
+                                    : CupertinoIcons.repeat)
+                                : (repeatMode == RepeatModeOption.one
+                                    ? Icons.repeat_one_rounded
+                                    : Icons.repeat_rounded),
                             color: repeatMode != RepeatModeOption.off
                                 ? PulseTheme.accentSoft
                                 : Colors.white.withValues(alpha: 0.55),
@@ -418,23 +468,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         _ToggleIconPill(
-                          icon: Icons.lyrics_rounded,
+                          icon: isIOS
+                              ? CupertinoIcons.quote_bubble_fill
+                              : Icons.lyrics_rounded,
                           active: _showLyrics,
                           tooltip: 'Synced Lyrics',
-                          onTap: () =>
-                              setState(() => _showLyrics = !_showLyrics),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _showLyrics = !_showLyrics);
+                          },
                         ),
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.headphones_rounded,
+                              isIOS
+                                  ? CupertinoIcons.headphones
+                                  : Icons.headphones_rounded,
                               size: 16,
                               color: Colors.white.withValues(alpha: 0.55),
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'This Device',
+                              isIOS ? 'iPhone' : 'This Device',
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.55),
                                 fontSize: 12.5,
@@ -447,18 +503,27 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _ToggleIconPill(
-                              icon: Icons.all_inclusive_rounded,
+                              icon: isIOS
+                                  ? CupertinoIcons.infinite
+                                  : Icons.all_inclusive_rounded,
                               active: autoplayEnabled,
                               tooltip: 'Infinite Autoplay',
-                              onTap: () =>
-                                  player.setAutoplayEnabled(!autoplayEnabled),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                player.setAutoplayEnabled(!autoplayEnabled);
+                              },
                             ),
                             const SizedBox(width: 10),
                             _ToggleIconPill(
-                              icon: Icons.queue_music_rounded,
+                              icon: isIOS
+                                  ? CupertinoIcons.list_bullet
+                                  : Icons.queue_music_rounded,
                               active: false,
                               tooltip: 'Playing Next',
-                              onTap: () => showUpNextSheet(context),
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                showUpNextSheet(context);
+                              },
                             ),
                           ],
                         ),
@@ -481,6 +546,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

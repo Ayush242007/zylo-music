@@ -23,7 +23,7 @@ class AppConstants {
   AppConstants._();
 
   static const String appName = 'Zylo';
-  static const String appVersion = '1.2.1';
+  static const String appVersion = '1.2.0';
   static const String creatorSignature = 'ayushtarani';
   static const String githubRepo = 'Ayush242007/zylo-music';
   static const String lrclibUserAgent =
