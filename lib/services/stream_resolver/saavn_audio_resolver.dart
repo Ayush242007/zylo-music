@@ -595,9 +595,13 @@ class SaavnAudioResolver implements AudioSourceResolver {
           candidateTitle.split(' ').where((w) => w.length >= 2).toSet();
       if (qTokens.isNotEmpty && cTokens.isNotEmpty) {
         final overlap = qTokens.intersection(cTokens).length / qTokens.length;
-        score += overlap >= 0.75 ? (relaxed ? 38 : 16) : -60;
+        if (overlap >= 0.75) {
+          score += relaxed ? 38 : 16;
+        } else {
+          return (score: -999, artistMatched: false);
+        }
       } else {
-        score -= 60;
+        return (score: -999, artistMatched: false);
       }
     }
 

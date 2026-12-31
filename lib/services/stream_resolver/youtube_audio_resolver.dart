@@ -176,7 +176,19 @@ class YouTubeAudioResolver implements AudioSourceResolver {
       }
     }
 
-    final deadline = DateTime.now().add(const Duration(milliseconds: 5500));
+    final isIOS = Platform.isIOS;
+    final deadline = DateTime.now().add(
+      Duration(milliseconds: isIOS ? 12000 : 5500),
+    );
+    final orderedStrategies = isIOS
+        ? <_ClientStrategy>[
+            _strategies[1], // ios
+            _strategies[2], // androidVr
+            _strategies[0], // androidSdkless
+            _strategies[3], // android
+            _strategies[4], // tv
+          ]
+        : _strategies;
 
     final candidateIds = <String>[];
     if (track.youtubeVideoId != null && track.youtubeVideoId!.isNotEmpty) {
@@ -208,10 +220,10 @@ class YouTubeAudioResolver implements AudioSourceResolver {
 
       final videoId = candidateIds[(startIdx + offset) % candidateIds.length];
 
-      for (var s = 0; s < _strategies.length; s++) {
+      for (var s = 0; s < orderedStrategies.length; s++) {
         if (DateTime.now().isAfter(deadline)) break;
 
-        final strategy = _strategies[(attempt + s) % _strategies.length];
+        final strategy = orderedStrategies[(attempt + s) % orderedStrategies.length];
         try {
           final manifest = await _yt.videos.streams
               .getManifest(
@@ -219,7 +231,7 @@ class YouTubeAudioResolver implements AudioSourceResolver {
                 ytClients: [strategy.client],
                 requireWatchPage: strategy.requireWatchPage,
               )
-              .timeout(const Duration(seconds: 3));
+              .timeout(Duration(seconds: isIOS ? 4 : 3));
 
           final audioStreams = manifest.audioOnly.toList();
           if (audioStreams.isEmpty) {
@@ -231,7 +243,12 @@ class YouTubeAudioResolver implements AudioSourceResolver {
             audioStreams,
             isHighQuality: isHighQuality,
           );
-          if (selected.url.toString().trim().isEmpty) continue;
+          if (selected == null || selected.url.toString().trim().isEmpty) {
+            debugPrint(
+              '[ZyloYT] ${strategy.name} $videoId had no AVPlayer-compatible MP4/AAC stream',
+            );
+            continue;
+          }
 
           final headers = _headersForStrategy(strategy);
           final reachable = await _verifyStreamReachable(selected.url, headers);
@@ -895,35 +912,56 @@ class YouTubeAudioResolver implements AudioSourceResolver {
     return score;
   }
 
-  AudioOnlyStreamInfo _pickBestAudioOnlyStream(
+  AudioOnlyStreamInfo? _pickBestAudioOnlyStream(
     List<AudioOnlyStreamInfo> streams, {
     required bool isHighQuality,
   }) {
+    if (streams.isEmpty) return null;
+
+    // iOS AVPlayer CANNOT decode WebM/Opus audioOnly streams (itag 249/250/251).
+    // Strictly keep MP4/M4A/AAC streams on iOS in BOTH High Quality & Data Saver!
+    final poolAll = Platform.isIOS
+        ? streams.where((s) {
+            final container = s.container.name.toLowerCase();
+            final codec = s.audioCodec.toLowerCase();
+            return container == 'mp4' ||
+                container == 'm4a' ||
+                codec.contains('mp4a') ||
+                codec.contains('aac') ||
+                s.tag == 140 ||
+                s.tag == 139 ||
+                s.tag == 141;
+          }).toList()
+        : streams;
+    if (poolAll.isEmpty) return null;
+
     if (isHighQuality) {
       // High Quality: prioritize itag 251 (Opus/WebM, 48 kHz VBR) over itag 140 (128k AAC) on Android.
       if (!Platform.isIOS) {
-        final itag251 = streams.where((s) => s.tag == 251).toList();
+        final itag251 = poolAll.where((s) => s.tag == 251).toList();
         if (itag251.isNotEmpty) return itag251.first;
-        final opus = streams
+        final opus = poolAll
             .where((s) => s.audioCodec.toLowerCase().contains('opus'))
             .toList()
           ..sort((a, b) =>
               b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
         if (opus.isNotEmpty) return opus.first;
       }
-      final itag140 = streams.where((s) => s.tag == 140).toList();
+      final itag141 = poolAll.where((s) => s.tag == 141).toList();
+      if (itag141.isNotEmpty) return itag141.first;
+      final itag140 = poolAll.where((s) => s.tag == 140).toList();
       if (itag140.isNotEmpty) return itag140.first;
-      final sorted = List<AudioOnlyStreamInfo>.from(streams)
+      final sorted = List<AudioOnlyStreamInfo>.from(poolAll)
         ..sort((a, b) =>
             b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
       return sorted.first;
     }
 
     // Data Saver: pick the lowest reliable audio-only bitrate stream (>= 40 kbps).
-    final reliable = streams
+    final reliable = poolAll
         .where((s) => s.bitrate.bitsPerSecond >= 40000)
         .toList();
-    final pool = reliable.isNotEmpty ? reliable : streams;
+    final pool = reliable.isNotEmpty ? reliable : poolAll;
     final sorted = List<AudioOnlyStreamInfo>.from(pool)
       ..sort(
         (a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond),
