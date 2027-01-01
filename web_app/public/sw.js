@@ -1,8 +1,8 @@
-const CACHE_NAME = 'zylo-shell-v24';
+const CACHE_NAME = 'zylo-shell-v25';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=22',
+  '/styles.css?v=23',
   '/app.js?v=22',
   '/manifest.webmanifest?v=7',
   '/apple-touch-icon.png',

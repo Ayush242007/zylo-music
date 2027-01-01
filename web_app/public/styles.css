@@ -2105,3 +2105,150 @@ body.queue-dragging {
     transform: none !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Full-Bleed Feathered Landscape Now Playing (Apple Music Sideways Design)
+   Auto-activates on rotated phones (landscape >= 560px) & desktop (>= 900px)
+   --------------------------------------------------------------------------- */
+@media (orientation: landscape) and (min-width: 560px), (min-width: 900px) {
+  .now-playing .np-inner {
+    position: relative;
+    max-width: none;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 48%) minmax(0, 52%);
+    grid-template-rows: 1fr auto auto auto auto auto 1fr;
+    column-gap: 0;
+    padding: max(12px, var(--safe-top)) max(28px, var(--safe-right)) max(14px, var(--safe-bottom)) 0;
+    align-items: center;
+  }
+
+  /* Centered top grabber floating cleanly across full width */
+  .now-playing .np-top {
+    position: absolute;
+    top: max(6px, var(--safe-top));
+    left: max(16px, var(--safe-left));
+    right: max(16px, var(--safe-right));
+    z-index: 6;
+    margin: 0;
+    pointer-events: none;
+  }
+  .now-playing .np-top button {
+    pointer-events: auto;
+  }
+
+  /* Left side: Full-bleed edge-to-edge album artwork feathered into right ambient mesh */
+  .now-playing .np-art-view {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 56%;
+    height: 100%;
+    padding: 0;
+    z-index: 0;
+    display: block !important;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.72) 78%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.72) 78%, transparent 100%);
+  }
+  .now-playing .np-art-view.hidden {
+    display: block !important;
+    opacity: 0.40;
+    transition: opacity 0.28s ease;
+  }
+  .now-playing .np-art {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+    object-fit: cover;
+    object-position: center;
+    box-shadow: none;
+    transform: none !important;
+  }
+
+  /* Subtle dark scrim behind right-side white controls for razor-sharp contrast */
+  .now-playing .np-inner::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(
+      to right,
+      rgba(0, 0, 0, 0) 0%,
+      rgba(0, 0, 0, 0.06) 36%,
+      rgba(0, 0, 0, 0.24) 62%,
+      rgba(0, 0, 0, 0.36) 100%
+    );
+  }
+
+  /* Right column: Title, Scrubber, Controls, Volume & Mode bar */
+  .now-playing .np-info,
+  .now-playing .np-status,
+  .now-playing .np-scrubber,
+  .now-playing .np-controls,
+  .now-playing .np-volume-row,
+  .now-playing .np-bottom-bar,
+  .now-playing .np-lyrics-view,
+  .now-playing .np-queue-view {
+    position: relative;
+    z-index: 3;
+    grid-column: 2;
+    width: min(100%, 480px);
+    justify-self: center;
+    margin-left: 0;
+    margin-right: 0;
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  .now-playing .np-info {
+    grid-row: 2;
+    margin-top: 26px;
+    margin-bottom: 6px;
+  }
+  .now-playing .np-title {
+    font-size: clamp(21px, 2.6vw, 28px);
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+  }
+  .now-playing .np-artist {
+    font-size: clamp(14.5px, 1.6vw, 17px);
+  }
+  .now-playing .np-status {
+    grid-row: 3;
+  }
+  .now-playing .np-scrubber {
+    grid-row: 4;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+  .now-playing .np-controls {
+    grid-row: 5;
+    justify-content: center;
+    gap: clamp(10px, 2.4vw, 28px);
+    margin: 10px 0;
+  }
+  .now-playing .np-volume-row {
+    grid-row: 6;
+    margin: 6px 0 8px;
+  }
+  .now-playing .np-bottom-bar {
+    grid-row: 7;
+    align-self: end;
+    width: min(100%, 460px);
+    padding-top: 6px;
+    padding-bottom: 4px;
+  }
+
+  /* When Lyrics or Queue is open in landscape, show it cleanly in the right column */
+  .now-playing .np-lyrics-view,
+  .now-playing .np-queue-view {
+    grid-row: 1 / 7;
+    height: calc(100% - 58px);
+    max-height: calc(100dvh - 96px);
+    align-self: center;
+    margin-top: 42px;
+  }
+}
