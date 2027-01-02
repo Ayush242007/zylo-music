@@ -93,8 +93,18 @@ runner_target.add_dependency(ext_target)
 embed_phase = runner_target.copy_files_build_phases.find { |p| p.name == 'Embed Foundation Extensions' } ||
               runner_target.new_copy_files_build_phase('Embed Foundation Extensions')
 embed_phase.dst_subfolder_spec = '13' # PlugIns
+embed_phase.run_only_for_deployment_postprocessing = '0'
 build_file = embed_phase.add_file_reference(ext_target.product_reference)
 build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
 
+# CRITICAL: Move 'Embed Foundation Extensions' BEFORE Flutter's 'Thin Binary' script phase
+# to prevent Xcode 15/16+ circular dependency cycle inside Runner.
+thin_idx = runner_target.build_phases.index { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
+if thin_idx
+  runner_target.build_phases.delete(embed_phase)
+  new_thin_idx = runner_target.build_phases.index { |p| p.respond_to?(:name) && p.name == 'Thin Binary' }
+  runner_target.build_phases.insert(new_thin_idx, embed_phase)
+end
+
 project.save
-puts "[ZyloWidget] Successfully added #{ext_name} and embedded into Runner.app/PlugIns/!"
+puts "[ZyloWidget] Successfully added #{ext_name} before Thin Binary and embedded into Runner.app/PlugIns/!"
