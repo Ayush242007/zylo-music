@@ -1075,104 +1075,31 @@ async function fetchDeezerRelatedArtists(artistName, limit = 5) {
   }
 }
 
-const ZYLO_SCENES = [
-  {
-    id: 'punjabi_wave',
-    language: 'punjabi',
-    artists: [
-      'AP Dhillon', 'Karan Aujla', 'Shubh', 'Talwiinder', 'Diljit Dosanjh',
-      'Gurinder Gill', 'Shinda Kahlon', 'Prem Dhillon', 'Arjan Dhillon',
-      'Cheema Y', 'Navaan Sandhu', 'Tegi Pannu', 'Wazir Patar', 'Sidhu Moose Wala',
-      'Jassa Dhillon', 'Chani Nattan', 'Inderpal Moga', 'Hustinder', 'Nirvair Pannu',
-      'Harkirat Sangha', 'Gulab Sidhu', 'Jordan Sandhu', 'Dhanda Nyoliwala',
-      'Raf Saperra', 'PropheC', 'Ikky', 'Gminxr', 'MXRCI', 'Intense', 'Mani Longia',
-      'Garry Sandhu', 'Amrit Maan', 'R Nait', 'Harrdy Sandhu', 'Guru Randhawa',
-      'Parmish Verma', 'Amrinder Gill', 'Mankirt Aulakh', 'Khan Bhaini',
-      'Imran Khan', 'Bilal Saeed', 'Yo Yo Honey Singh',
-    ],
-    freshQueries: ['latest punjabi songs 2026', 'new punjabi hits 2025'],
-  },
-  {
-    id: 'desi_hiphop',
-    language: 'hindi',
-    artists: [
-      'KR$NA', 'Seedhe Maut', 'Divine', 'Raftaar', 'Talha Anjum', 'Talhah Yunus',
-      'Young Stunners', 'Karma', 'King', 'Hanumankind', 'Yashraj', 'Ikka',
-      'MC Stan', 'Emiway Bantai', 'Bella', 'Paradox', 'Kalam Ink', 'Dino James',
-      'Raga', 'Chaar Diwaari', 'Prabh Deep', 'Naezy',
-    ],
-    freshQueries: ['desi hip hop hits 2025', 'latest indian rap 2026'],
-  },
-  {
-    id: 'indie_urdu',
-    language: 'hindi',
-    artists: [
-      'Bayaan', 'Sherazam', 'Hasan Raheem', 'Abdul Hannan', 'Kaifi Khalil',
-      'Anuv Jain', 'Prateek Kuhad', 'Mitraz', 'Aditya Rikhari', 'AUR',
-      'Zaeden', 'Ritviz', 'When Chai Met Toast', 'The Local Train', 'Osho Jain',
-      'Dikshant', 'Taba Chake', 'Rovalio', 'Maanu', 'Ali Sethi', 'Umair',
-      'Samar Jafri', 'Shamoon Ismail', 'Darshan Raval',
-    ],
-    freshQueries: ['indian indie songs 2025', 'latest indie pop hindi 2026'],
-  },
-  {
-    id: 'bollywood_modern',
-    language: 'hindi',
-    artists: [
-      'Arijit Singh', 'Pritam', 'Vishal Mishra', 'Jubin Nautiyal', 'B Praak',
-      'Shreya Ghoshal', 'Atif Aslam', 'Sachin-Jigar', 'Sachet-Parampara',
-      'Armaan Malik', 'Mohit Chauhan', 'KK', 'Mithoon', 'A.R. Rahman',
-      'Sonu Nigam', 'Stebin Ben', 'Varun Jain', 'Shilpa Rao', 'Jasleen Royal',
-      'Raghav Chaitanya', 'Amit Trivedi', 'Vishal-Shekhar',
-    ],
-    freshQueries: ['latest bollywood songs 2026', 'new hindi hits 2025'],
-  },
-  {
-    id: 'global_pop_rnb',
-    language: 'english',
-    artists: [
-      'The Weeknd', 'Drake', 'Travis Scott', 'SZA', 'Billie Eilish', 'Dua Lipa',
-      'Sabrina Carpenter', 'Post Malone', 'Kendrick Lamar', 'Bruno Mars',
-      'Justin Bieber', 'Ariana Grande', 'Taylor Swift', 'Central Cee', 'Future',
-      'Metro Boomin', 'Don Toliver', 'Kanye West', 'Frank Ocean', 'Daniel Caesar',
-      'Charlie Puth', 'Ed Sheeran', 'Coldplay',
-    ],
-    freshQueries: ['top pop hits 2026', 'new english hip hop r&b 2025'],
-  },
-];
-
-function detectMusicScene(artistRaw = '', titleRaw = '') {
-  const hay = normalizeText(`${artistRaw} ${titleRaw}`);
-  for (const scene of ZYLO_SCENES) {
-    if (scene.artists.some((a) => hay.includes(normalizeText(a)))) return scene;
-  }
-  if (/\b(punjabi|jatt|yaar|dil|gaddi|kudi|munda|velly|sher|pind)\b/.test(hay)) {
-    return ZYLO_SCENES[0];
-  }
-  return null;
-}
-
-function rankFreshTrack(t, preferredLang = '') {
+function rankSpotifyTrack(t) {
   let score = 0;
   const yr = Number(t.year) || 0;
-  if (yr >= 2025) score += 45;
-  else if (yr === 2024) score += 32;
-  else if (yr === 2023) score += 18;
-  else if (yr >= 2021) score += 8;
-  else if (yr > 0 && yr < 2016) score -= 18;
-  if (preferredLang && t.language) {
-    if (t.language === preferredLang) score += 28;
-    else if (preferredLang === 'punjabi' && t.language !== 'punjabi') score -= 32;
-  }
+  if (yr >= 2025) score += 28;
+  else if (yr === 2024) score += 22;
+  else if (yr === 2023) score += 14;
+  else if (yr >= 2020) score += 8;
+  else if (yr > 0 && yr < 2012) score -= 8;
   const plays = Number(t.playCount) || 0;
-  if (plays > 0) score += Math.min(20, Math.log10(plays + 1) * 3);
+  if (plays > 0) score += Math.min(28, Math.log10(plays + 1) * 4.5);
   return score;
 }
 
-async function fetchArtistCleanTracks(artistName, limit = 6, preferredLang = '') {
+function splitArtistNames(raw) {
+  return String(raw || '')
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b)\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2 && s.toLowerCase() !== 'unknown artist')
+    .slice(0, 3);
+}
+
+async function fetchArtistCleanTracks(artistName, limit = 6) {
   const a = String(artistName || '').trim();
   if (!a) return [];
-  const cacheKey = `atclean2:${a.toLowerCase()}:${preferredLang || 'any'}`;
+  const cacheKey = `atspotify:${a.toLowerCase()}`;
   const cached = cacheGet(cacheKey);
   if (cached) return cached;
 
@@ -1186,29 +1113,9 @@ async function fetchArtistCleanTracks(artistName, limit = 6, preferredLang = '')
         if (!aFirst || aFirst.length < 2) return true;
         return normalizeText(t.artist).includes(aFirst);
       });
-    // Sort newest + same-language popular tracks FIRST (keeps slight variety in top slice)
-    mapped.sort((x, y) => rankFreshTrack(y, preferredLang) - rankFreshTrack(x, preferredLang));
+    // Spotify balance: mix popularity + recency naturally (no rigid language lock!)
+    mapped.sort((x, y) => rankSpotifyTrack(y) - rankSpotifyTrack(x));
     const out = mapped.slice(0, Math.max(limit, 8));
-    if (out.length) cacheSet(cacheKey, out, 30 * 60 * 1000);
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-async function fetchFreshSceneTracks(scene, limit = 12) {
-  if (!scene) return [];
-  const cacheKey = `freshscene:${scene.id}`;
-  const cached = cacheGet(cacheKey);
-  if (cached) return cached;
-  try {
-    const q = scene.freshQueries[Math.floor(Math.random() * scene.freshQueries.length)];
-    const raw = await searchSaavnRaw(q, 24);
-    const out = raw
-      .map(mapSaavnTrack)
-      .filter((t) => t && t.title && !isJunkHomeTrack(t))
-      .sort((x, y) => rankFreshTrack(y, scene.language) - rankFreshTrack(x, scene.language))
-      .slice(0, limit);
     if (out.length) cacheSet(cacheKey, out, 30 * 60 * 1000);
     return out;
   } catch {
@@ -1226,9 +1133,9 @@ app.get('/api/related', async (req, res) => {
   const limit = Math.min(24, Math.max(8, Number(req.query.limit) || 14));
   if (!artist && !title) return res.json({ tracks: [] });
 
-  const seedArtist = primaryArtist(artist) || '';
-  const scene = detectMusicScene(artist, title);
-  const preferredLang = scene?.language || '';
+  const seedArtists = splitArtistNames(artist);
+  const seedArtist = seedArtists[0] || primaryArtist(artist) || '';
+  const coArtist = seedArtists[1] || '';
   const seedTitleKey = baseTitleKey(title);
   const excludedKeys = new Set([seedTitleKey].filter(Boolean));
   for (const raw of excludeTitlesRaw.split('|')) {
@@ -1251,152 +1158,152 @@ app.get('/api/related', async (req, res) => {
     return false;
   };
 
-  const inScene = (name) => {
-    if (!scene) return true;
-    const n = normalizeText(name);
-    return scene.artists.some((a) => n.includes(normalizeText(a)));
+  const shuffleLocal = (arr) => arr.slice().sort(() => Math.random() - 0.5);
+  const softShuffle = (arr) => {
+    const out = [];
+    for (let i = 0; i < arr.length; i += 4) {
+      out.push(...shuffleLocal(arr.slice(i, i + 4)));
+    }
+    return out;
   };
 
-  // Only mix user taste artists from the SAME music scene so AP Dhillon stays Punjabi!
+  // True Spotify Song Radio: collaborative artist graph from Deezer for ANY artist/language/genre!
+  const relCacheKey = `relatedspot:${seedArtist.toLowerCase()}`;
+  let primaryPeers = cacheGet(relCacheKey);
+  if (!primaryPeers) {
+    primaryPeers = await fetchDeezerRelatedArtists(seedArtist, 12);
+    if (primaryPeers.length) cacheSet(relCacheKey, primaryPeers, 6 * 60 * 60 * 1000);
+  }
+
+  let coPeers = [];
+  if (coArtist) {
+    const coKey = `relatedspot:${coArtist.toLowerCase()}`;
+    coPeers = cacheGet(coKey) || await fetchDeezerRelatedArtists(coArtist, 6);
+    if (coPeers.length) cacheSet(coKey, coPeers, 6 * 60 * 60 * 1000);
+  }
+
+  // Merge primary + featured artist collaborative peers (preserving similarity ranking!)
+  const mergedPeerNames = [];
+  const seenPeerNorm = new Set([normalizeText(seedArtist)]);
+  const maxLen = Math.max(primaryPeers.length, coPeers.length);
+  for (let i = 0; i < maxLen && mergedPeerNames.length < 8; i++) {
+    for (const list of [primaryPeers, coPeers]) {
+      const name = list[i];
+      if (!name) continue;
+      const n = normalizeText(name);
+      if (n && !seenPeerNorm.has(n) && !isArtistExcluded(name)) {
+        seenPeerNorm.add(n);
+        mergedPeerNames.push(name);
+      }
+    }
+  }
+
+  // Light taste blend (max 2 artists — gently personalizes without hijacking current song radio!)
   const tasteArtists = topArtistsRaw
     .split('|')
     .map((s) => primaryArtist(s.trim()))
-    .filter((n) => n && normalizeText(n) !== normalizeText(seedArtist) && !isArtistExcluded(n) && inScene(n))
-    .slice(0, 3);
+    .filter((n) => n && !seenPeerNorm.has(normalizeText(n)) && !isArtistExcluded(n))
+    .slice(0, 2);
 
-  const shuffleLocal = (arr) => arr.slice().sort(() => Math.random() - 0.5);
-
-  const scenePeers = scene
-    ? shuffleLocal(
-        scene.artists.filter(
-          (a) =>
-            normalizeText(a) !== normalizeText(seedArtist) &&
-            !isArtistExcluded(a) &&
-            !tasteArtists.some((t) => normalizeText(t) === normalizeText(a)),
-        ),
-      ).slice(0, 6)
-    : [];
-
-  const relCacheKey = `relatedv4:${(seedArtist || title).toLowerCase()}`;
-  let deezerPeers = cacheGet(relCacheKey);
-  if (!deezerPeers) {
-    deezerPeers = scenePeers.length >= 4
-      ? []
-      : await fetchDeezerRelatedArtists(seedArtist, 10);
-    if (deezerPeers.length) cacheSet(relCacheKey, deezerPeers, 6 * 60 * 60 * 1000);
-  }
-
-  const peerNames = scenePeers.length
-    ? scenePeers
-    : shuffleLocal((deezerPeers || []).filter((p) => !isArtistExcluded(p))).slice(0, 6);
-
-  const pickedTaste = tasteArtists
-    .filter((ta) => !peerNames.some((p) => normalizeText(p) === normalizeText(ta)))
-    .slice(0, 3);
-
-  const [peerBuckets, freshScenePool, seedArtistTracks, tasteBuckets] = await Promise.all([
-    Promise.all(peerNames.map((p) => fetchArtistCleanTracks(p, 8, preferredLang))),
-    fetchFreshSceneTracks(scene, 14),
-    seedArtist && !isArtistExcluded(seedArtist)
-      ? fetchArtistCleanTracks(seedArtist, 6, preferredLang)
-      : Promise.resolve([]),
-    Promise.all(pickedTaste.map((p) => fetchArtistCleanTracks(p, 7, preferredLang))),
+  const [peerBuckets, seedArtistTracks, tasteBuckets] = await Promise.all([
+    Promise.all(mergedPeerNames.map((p) => fetchArtistCleanTracks(p, 6))),
+    seedArtist && !isArtistExcluded(seedArtist) ? fetchArtistCleanTracks(seedArtist, 6) : Promise.resolve([]),
+    Promise.all(tasteArtists.map((p) => fetchArtistCleanTracks(p, 5))),
   ]);
 
   const seenKeys = new Set(excludedKeys);
   const seenIds = new Set(excludedIds);
   const artistCounts = new Map();
   const out = [];
+  let lastArtist = normalizeText(seedArtist);
 
-  const tryPush = (t, maxPerArtist = 2, allowExcludedArtist = false, requireLang = false) => {
+  const tryPush = (t, maxPerArtist = 2, avoidConsecutive = true) => {
     if (!t || !t.id || !t.title) return false;
     if (seenIds.has(t.id)) return false;
     if (isJunkHomeTrack(t)) return false;
     if (isSameOrExcludedTitle(t.title, seenKeys)) return false;
-    if (!allowExcludedArtist && isArtistExcluded(t.artist)) return false;
-    if (requireLang && preferredLang === 'punjabi' && t.language && t.language !== 'punjabi') {
-      return false;
-    }
+    if (isArtistExcluded(t.artist)) return false;
     const bk = baseTitleKey(t.title);
     if (!bk) return false;
     const pa = normalizeText(primaryArtist(t.artist)) || 'unknown';
+    if (avoidConsecutive && pa === lastArtist) return false;
     if ((artistCounts.get(pa) || 0) >= maxPerArtist) return false;
     seenIds.add(t.id);
     seenKeys.add(bk);
     artistCounts.set(pa, (artistCounts.get(pa) || 0) + 1);
+    lastArtist = pa;
     out.push({ ...t, smartPick: true });
     return true;
   };
 
-  // Shuffle within top fresh tracks (keeps recent hits at the front while staying varied!)
-  const keepFreshShuffle = (arr) => {
-    const top = shuffleLocal(arr.slice(0, 6));
-    const rest = shuffleLocal(arr.slice(6));
-    return [...top, ...rest];
-  };
+  // Preserve hit quality order with soft variety inside windows
+  const peers = peerBuckets.map(softShuffle);
+  const tastes = tasteBuckets.map(softShuffle);
+  const seeds = softShuffle(seedArtistTracks);
 
-  const peers = peerBuckets.map(keepFreshShuffle);
-  const tastes = tasteBuckets.map(keepFreshShuffle);
-  const fresh = keepFreshShuffle(freshScenePool);
-  const seeds = keepFreshShuffle(seedArtistTracks);
-
-  // Round-robin interleave: fresh scene peers -> same-scene taste -> fresh scene hits -> seed artist recent
-  for (let round = 0; round < 6 && out.length < limit; round++) {
+  // Spotify-style radio pacing:
+  // ~70% collaborative peer hits (evenly spaced across 8 peers)
+  // ~15% seed artist other hits (max 2, never back-to-back)
+  // ~15% light taste blend (max 2 total)
+  let seedAdded = 0;
+  let tasteAdded = 0;
+  for (let round = 0; round < 5 && out.length < limit; round++) {
     for (const b of peers) {
-      if (b[round] && out.length < limit) tryPush(b[round], 2, false, Boolean(preferredLang));
+      if (b[round] && out.length < limit) tryPush(b[round], 2, true);
     }
-    for (const b of tastes) {
-      if (b[round] && out.length < limit) tryPush(b[round], 2, false, Boolean(preferredLang));
+    if (seedAdded < 2 && seeds[round] && out.length < limit) {
+      if (tryPush(seeds[round], 2, true)) seedAdded++;
     }
-    if (fresh[round] && out.length < limit) {
-      tryPush(fresh[round], 2, false, Boolean(preferredLang));
-    }
-    if (round < 1 && seeds[round] && out.length < limit) {
-      tryPush(seeds[round], 2, false, Boolean(preferredLang));
-    }
-  }
-  for (const t of [...peers.flat(), ...fresh, ...tastes.flat(), ...seeds]) {
-    if (out.length >= limit) break;
-    tryPush(t, 2, false, false);
-  }
-
-  // 2nd-hop expansion if queue still needs fresh songs
-  if (out.length < limit) {
-    const hopSeeds = shuffleLocal([...peerNames, ...pickedTaste]).slice(0, 2);
-    if (hopSeeds.length) {
-      const hopLists = await Promise.all(hopSeeds.map((a) => fetchDeezerRelatedArtists(a, 5)));
-      const hopNames = [...new Set(hopLists.flat())]
-        .filter((n) => !isArtistExcluded(n) && !peerNames.some((p) => normalizeText(p) === normalizeText(n)))
-        .slice(0, 4);
-      const hopBuckets = await Promise.all(hopNames.map((n) => fetchArtistCleanTracks(n, 6, preferredLang)));
-      for (const t of shuffleLocal(hopBuckets.flat())) {
-        if (out.length >= limit) break;
-        tryPush(t, 2, false, Boolean(preferredLang));
+    if (tasteAdded < 2 && round % 2 === 1) {
+      for (const b of tastes) {
+        if (tasteAdded < 2 && b[Math.floor(round / 2)] && out.length < limit) {
+          if (tryPush(b[Math.floor(round / 2)], 1, true)) tasteAdded++;
+        }
       }
     }
   }
 
-  // Final endless safety net: draw from live v3 trending cache matching scene!
+  const leftover = [...peers.flat(), ...seeds, ...tastes.flat()];
+  for (const t of leftover) {
+    if (out.length >= limit) break;
+    tryPush(t, 2, true);
+  }
+
+  // 2nd-hop collaborative graph expansion if queue still needs songs (endless Spotify Radio!)
+  if (out.length < limit) {
+    const hopSeeds = shuffleLocal(mergedPeerNames).slice(0, 2);
+    if (hopSeeds.length) {
+      const hopLists = await Promise.all(hopSeeds.map((a) => fetchDeezerRelatedArtists(a, 5)));
+      const hopNames = [...new Set(hopLists.flat())]
+        .filter((n) => !seenPeerNorm.has(normalizeText(n)) && !isArtistExcluded(n))
+        .slice(0, 4);
+      const hopBuckets = await Promise.all(hopNames.map((n) => fetchArtistCleanTracks(n, 5)));
+      for (const t of softShuffle(hopBuckets.flat())) {
+        if (out.length >= limit) break;
+        tryPush(t, 2, true);
+      }
+    }
+  }
+
+  // Final endless safety net from live v3 trending cache
   if (out.length < limit) {
     try {
       const trend = cacheGet('trending:in:v3');
-      let safetyPool = trend
-        ? (preferredLang === 'punjabi'
-            ? [...(trend.punjabi || [])]
-            : [...(trend.indie || []), ...(trend.bollywood || []), ...(trend.punjabi || []), ...(trend.global || [])])
+      const safetyPool = trend
+        ? [...(trend.indie || []), ...(trend.bollywood || []), ...(trend.punjabi || []), ...(trend.global || [])]
         : await fetchDeezerChart(35);
       for (const t of shuffleLocal(safetyPool)) {
         if (out.length >= limit) break;
-        if (!isJunkHomeTrack(t)) tryPush(t, 2);
+        tryPush(t, 2, false);
       }
     } catch {}
   }
 
   res.json({
     tracks: out,
-    scene: scene?.id || 'auto',
-    relatedArtists: peerNames,
-    tasteUsed: pickedTaste,
+    mode: 'spotify_radio',
+    relatedArtists: mergedPeerNames,
+    tasteUsed: tasteArtists,
   });
 });
 

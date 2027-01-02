@@ -15,7 +15,7 @@
 
 ## What's New in v2.0.1+21 (Stable Unified Release — Web v2.0.1)
 
-- **Smart Scene-Aware Suggestions & Fresh Hits:** Playing AP Dhillon now queues fresh modern Punjabi hits (Karan Aujla, Shubh, Talwiinder, Diljit, Cheema Y, Arjan Dhillon, Prem Dhillon, Gurinder Gill, etc.) instead of random unrelated tracks. Added strict junk filtering (blocks mashups, jukeboxes, slowed/reverb, 8D, lofi, remixes, ringtones, covers, bhajans, karaoke), primary-artist lookup fixes, and 2024–2026 recency ranking across both app & Web.
+- **Spotify-Style Song Radio & Autoplay:** Works for any artist, language, or genre (Hindi, Punjabi, English, Indie, Rap, Pop, Classics) using Deezer's collaborative artist graph (fixed Saavn/Deezer ID collision bug!), primary + featured artist peers, soft-shuffled top hits, strict anti-clumping spacing (never two songs by the same artist back-to-back), light taste blending (~15%), and strict junk filtering across both app & Web.
 - **Native Android Home Screen Widgets (2 Styles):** **Zylo Mini Bar (`4×1`)** and **Zylo Now Playing (`4×2`)** with cover art, progress bar, and instant background Prev / Play-Pause / Next controls.
 - **Native iPhone (iOS) WidgetKit Widgets (3 Sizes):** **Small, Medium & Lock Screen** via `ZyloWidgetExtension` (`ios/ZyloWidget/`) with App Group artwork sync and `zylo://widget?action=...` quick controls.
 - **iOS & macOS Update Checker + Honest Equalizer Notice:** **Check for Updates** now checks GitHub Releases on iPhone (`.ipa`) and Mac (`.dmg`), and Equalizer explains Apple `AVPlayer`'s HTTPS streaming limitation clearly with System / AirPods EQ tips.

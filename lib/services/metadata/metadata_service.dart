@@ -447,17 +447,19 @@ class MetadataService {
     return searchTracks(artist.name, limit: limit);
   }
 
-  /// Free no-key Deezer artist-related tracks for discovery and autoplay.
-  Future<List<Track>> getDeezerRelatedTracks(Track seed, {int limit = 12}) async {
+  /// Free no-key Spotify-style collaborative radio via Deezer artist-related graph.
+  Future<List<Track>> getDeezerRelatedTracks(Track seed, {int limit = 20}) async {
     try {
-      String? artistId = seed.artistId;
+      String? artistId = (seed.source == 'deezer' && seed.artistId != null && seed.artistId!.isNotEmpty)
+          ? seed.artistId
+          : null;
       if (artistId == null || artistId.isEmpty) {
         final primary = seed.artist
             .split(RegExp(r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b)\s*',
                 caseSensitive: false))
             .map((s) => s.trim())
             .firstWhere((s) => s.length >= 2, orElse: () => seed.artist.trim());
-        final artists = await _searchDeezerArtists(primary, limit: 3);
+        final artists = await _searchDeezerArtists(primary, limit: 5);
         if (artists.isNotEmpty) {
           final pLower = primary.toLowerCase();
           final exact = artists.where((a) => a.name.toLowerCase() == pLower);
@@ -467,22 +469,21 @@ class MetadataService {
       if (artistId == null || artistId.isEmpty) return const [];
 
       final relatedUri = Uri.parse(
-        '${AppConstants.deezerBaseUrl}/artist/$artistId/related?limit=6',
+        '${AppConstants.deezerBaseUrl}/artist/$artistId/related?limit=12',
       );
       final resp = await _client.get(relatedUri).timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return const [];
       final json = jsonDecode(resp.body) as Map<String, dynamic>;
       final relatedArtists = (json['data'] as List?) ?? const [];
 
-      final collected = <Track>[];
       final topFutures = relatedArtists
           .whereType<Map<String, dynamic>>()
-          .take(4)
+          .take(8)
           .map((a) async {
         final id = a['id']?.toString() ?? '';
         if (id.isEmpty) return const <Track>[];
         try {
-          final uri = Uri.parse('${AppConstants.deezerBaseUrl}/artist/$id/top?limit=4');
+          final uri = Uri.parse('${AppConstants.deezerBaseUrl}/artist/$id/top?limit=5');
           final r = await _client.get(uri).timeout(const Duration(seconds: 6));
           if (r.statusCode != 200) return const <Track>[];
           final data = jsonDecode(r.body) as Map<String, dynamic>;
@@ -496,10 +497,16 @@ class MetadataService {
       });
 
       final lists = await Future.wait(topFutures);
-      for (final list in lists) {
-        collected.addAll(list);
+      // Round-robin interleave so every peer artist contributes top hits evenly (no clumping!)
+      final collected = <Track>[];
+      for (var rank = 0; rank < 5 && collected.length < limit; rank++) {
+        for (final list in lists) {
+          if (rank < list.length && collected.length < limit) {
+            collected.add(list[rank]);
+          }
+        }
       }
-      return collected.take(limit).toList();
+      return collected;
     } catch (_) {
       return const [];
     }
