@@ -806,6 +806,8 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     unawaited(_ensureAutoplayQueue(force: true));
   }
 
+  Track? _userAnchorTrack;
+
   /// Starts Smart Play radio from a Search result: plays ONLY the tapped song
   /// and immediately queues different, similar-vibe songs tailored to taste
   /// instead of playing identically-named search hits back-to-back.
@@ -813,6 +815,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     _cancelAutoMix();
     _unshuffledQueue = [];
     _upcomingShuffleTrackIds.clear();
+    _userAnchorTrack = track;
     _queue
       ..clear()
       ..add(track);
@@ -829,6 +832,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     if (tracks.isEmpty) return;
     _cancelAutoMix();
     final safeIdx = initialIndex.clamp(0, tracks.length - 1);
+    _userAnchorTrack = tracks[safeIdx];
     _unshuffledQueue = List<Track>.of(tracks);
     _upcomingShuffleTrackIds.clear();
     if (_shuffleEnabled && tracks.length > 1) {
@@ -858,6 +862,7 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
   }
 
   Future<void> playTrack(Track track) async {
+    _userAnchorTrack = track;
     final existingIdx = _queue.indexWhere((t) => t.id == track.id);
     if (existingIdx != -1) {
       await jumpToQueueIndex(existingIdx);
@@ -1246,14 +1251,11 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
     final remaining = _queue.length - 1 - _currentIndex;
     if (!force && remaining > AppConstants.autoplayPrefetchThreshold) return;
 
-    // Rotate seeds organically across the tail & active track so suggestions
-    // keep evolving forever instead of looping on a single seed.
-    final Track seed;
-    if (_queue.length > 2 && (_autoplaySeedCursor % 2 == 1 || remaining <= 2)) {
-      seed = _queue.last;
-    } else {
-      seed = currentTrack ?? _queue.last;
-    }
+    // Seed from the active song or the user's last manually picked anchor track
+    // so autoplay never drifts into unrelated/stale tail songs.
+    final Track seed = (_autoplaySeedCursor % 2 == 1 && _userAnchorTrack != null)
+        ? _userAnchorTrack!
+        : (currentTrack ?? _userAnchorTrack ?? _queue.last);
     _autoplaySeedCursor += 1;
 
     _isAutoplayLoading = true;
@@ -1264,19 +1266,18 @@ class PulseAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler 
         seed: seed,
         excludeIds: _queue.map((t) => t.id).toSet(),
         excludeCanonicalKeys: _queue.map((t) => t.canonicalKey).toSet(),
-        limit: 12,
+        limit: 14,
       );
       if (recs.isNotEmpty) {
         _queue.addAll(recs);
         _syncMediaQueue();
         _schedulePreloadUpcoming();
-      } else if (seed.id != _queue.last.id) {
-        // Retry once with the queue tail seed so the stream never runs dry.
+      } else if (currentTrack != null && seed.id != currentTrack!.id) {
         final fallback = await _recommendations.getAutoplayNext(
-          seed: _queue.last,
+          seed: currentTrack!,
           excludeIds: _queue.map((t) => t.id).toSet(),
           excludeCanonicalKeys: _queue.map((t) => t.canonicalKey).toSet(),
-          limit: 12,
+          limit: 14,
         );
         if (fallback.isNotEmpty) {
           _queue.addAll(fallback);

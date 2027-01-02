@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -9,21 +10,21 @@ import '../metadata/metadata_service.dart';
 import '../storage/local_storage_service.dart';
 import '../stream_resolver/audio_source_resolver.dart';
 
-/// 100% free, zero-API-key Spotify-style Song Radio & Autoplay engine.
+/// Free, zero-API-key AI Suggestion & Autoplay Engine for Zylo.
 ///
-/// Works seamlessly for ANY artist, language, or genre (Hindi, Punjabi, English,
-/// Indie, Rap, Pop, Lo-Fi, Classics, Regional) with zero hardcoded genre locks:
-/// 1. **Collaborative Artist Graph (Deezer `artist/{id}/related`):** finds real
-///    listener-overlapping peer artists for both the primary & featured artists
-///    and interleaves their top hits evenly.
-/// 2. **Co-Listened Resolver Radio:** blends track-level related results from
-///    JioSaavn / YouTube Music for authentic mood & era continuity.
-/// 3. **Light Personal Taste (~15–20%):** mixes liked/played artists gently
-///    without hijacking the current song's vibe.
-/// 4. **Spotify Anti-Clumping & Junk Guard:** never plays two tracks by the same
-///    artist back-to-back, deduplicates base titles, drops remixes/mashups/slowed/
-///    covers/jukeboxes/status/karaoke (unless the seed track is one), and cools
-///    down skipped artists dynamically.
+/// Key guarantees:
+/// 1. **Same-Language & Same-Genre Fresh Discovery (no spam!):**
+///    Queries Zylo's live Cloud Run suggestion engine (`https://zylo-music.cloud.run/api/related`)
+///    FIRST so it works reliably even on Indian Jio/Airtel 5G networks where Deezer
+///    is throttled or blocked. Falls back seamlessly to on-device Deezer + Saavn
+///    matching when offline or unreachable.
+/// 2. **Rolling 80-Song Anti-Repeat Memory:** Remembers recently suggested titles
+///    so Autoplay NEVER loops the same 4–5 songs over and over.
+/// 3. **Hard Spam & Junk Blocker:** Strictly rejects `"Top 50 Global"`,
+///    `"Global Hardcore (Updated)"`, `"Dancefloor Hits 2015"`, `"Techno Bangers"`,
+///    mashups, jukeboxes, slowed/reverb, 8D, lofi, remixes, karaoke, covers,
+///    ringtones, status clips, bhajans, and self-titled spam tracks.
+/// 4. **Zero Back-to-Back Same Artist** spacing + skip-adaptive cooling.
 class RecommendationsService {
   RecommendationsService({
     required this._metadata,
@@ -35,13 +36,32 @@ class RecommendationsService {
   final AudioSourceResolver _streamResolver;
   final LocalStorageService _storage;
   final Random _rng = Random();
+  final http.Client _client = http.Client();
 
   bool _tasteLoaded = false;
   final Map<String, int> _artistScores = {};
   final List<String> _recentSkipKeys = [];
   final List<String> _recentSkipArtists = [];
+  final List<String> _recentlySuggestedKeys = [];
+
+  static const int _maxRecentSuggested = 80;
 
   static const List<String> _junkTerms = [
+    'top 50',
+    'top 100',
+    'top 40',
+    'top hits',
+    'global ',
+    'hardcore',
+    'dancefloor',
+    'techno bangers',
+    'hits 200',
+    'hits 201',
+    'hits 202',
+    '(updated)',
+    'updated)',
+    'gym ',
+    'workout mix',
     'jukebox',
     'mashup',
     'non stop',
@@ -69,7 +89,6 @@ class RecommendationsService {
     'nightcore',
     'cover',
     'tribute',
-    'workout mix',
     'sad version',
     'female version',
     'male version',
@@ -86,6 +105,9 @@ class RecommendationsService {
     'jingle',
     'vol.',
     'playlist',
+    'trance dance',
+    'full album',
+    'full video',
   ];
 
   static final RegExp _suffixNoise = RegExp(
@@ -120,10 +142,32 @@ class RecommendationsService {
   }
 
   static bool isJunkSuggestion(Track track, {Track? seed}) {
-    if (track.title.trim().isEmpty || track.title.length > 72) return true;
+    final title = track.title.trim();
+    if (title.isEmpty || title.length > 72) return true;
     final durSec = track.duration.inSeconds;
     if (durSec > 0 && (durSec < 95 || durSec > 540)) return true;
-    final hay = '${track.title} ${track.album}'.toLowerCase();
+
+    // Reject self-titled spam entries (e.g., "Beenie Man — Beenie Man")
+    final tk = baseTitleKey(title);
+    final ak = baseTitleKey(primaryArtistKey(track.artist));
+    if (tk.isNotEmpty && tk == ak) return true;
+
+    // Reject generic "Global / Hits 2015 / DJ ..." spam artists
+    final artistLower = track.artist.toLowerCase();
+    for (final badArtist in const [
+      'dancefloor hits',
+      'techno bangers',
+      'gym ',
+      'party hits',
+      'top 50',
+      'top 100',
+      'hits 201',
+      'hits 202',
+    ]) {
+      if (artistLower.contains(badArtist)) return true;
+    }
+
+    final hay = '$title ${track.album}'.toLowerCase();
     final seedHay = '${seed?.title ?? ''} ${seed?.album ?? ''}'.toLowerCase();
     for (final term in _junkTerms) {
       if (hay.contains(term) && !seedHay.contains(term)) {
@@ -144,6 +188,18 @@ class RecommendationsService {
       }
     }
     return false;
+  }
+
+  void _rememberSuggested(String titleKey) {
+    if (titleKey.isEmpty) return;
+    _recentlySuggestedKeys.remove(titleKey);
+    _recentlySuggestedKeys.add(titleKey);
+    if (_recentlySuggestedKeys.length > _maxRecentSuggested) {
+      _recentlySuggestedKeys.removeRange(
+        0,
+        _recentlySuggestedKeys.length - _maxRecentSuggested,
+      );
+    }
   }
 
   bool isSkippedArtist(String artist) {
@@ -285,10 +341,46 @@ class RecommendationsService {
     return entries.take(limit).map((e) => display[e.key]!).toList();
   }
 
-  /// Spotify-style Song Radio refill:
-  /// - ~65% Deezer collaborative artist graph (primary + featured artist peers)
-  /// - ~20% track-level resolver radio (mood & era continuity)
-  /// - ~15% light personalized taste (never hijacks the current track's vibe)
+  /// Calls Zylo's live Cloud Run recommendation API (reachable even when
+  /// Deezer is blocked on Indian mobile networks like Jio/Airtel 5G).
+  Future<List<Track>> _fetchCloudSuggestions({
+    required Track seed,
+    required List<String> topArtists,
+    required Set<String> excludedTitleKeys,
+    required Set<String> excludeIds,
+    int limit = 16,
+  }) async {
+    try {
+      final uri = Uri.https('zylo-music.cloud.run', '/api/related', {
+        'artist': seed.artist,
+        'title': seed.title,
+        'topArtists': topArtists.join('|'),
+        'excludeTitles': excludedTitleKeys.take(45).join('|'),
+        'excludeIds': excludeIds.take(40).join(','),
+        'excludeArtists': _recentSkipArtists.join('|'),
+        'limit': limit.toString(),
+      });
+      final resp = await _client.get(uri).timeout(const Duration(seconds: 7));
+      if (resp.statusCode != 200) return const [];
+      final json = jsonDecode(resp.body) as Map<String, dynamic>;
+      final list = (json['tracks'] as List?) ?? const [];
+      return list.whereType<Map<String, dynamic>>().map((m) {
+        final durSec = (m['duration'] as num?)?.toInt() ?? 0;
+        return Track(
+          id: (m['id'] ?? '').toString(),
+          title: (m['title'] ?? '').toString().trim(),
+          artist: (m['artist'] ?? 'Unknown Artist').toString().trim(),
+          album: (m['album'] ?? '').toString().trim(),
+          artworkUrl: (m['artworkUrl'] ?? '').toString(),
+          duration: Duration(seconds: durSec > 0 ? durSec : 0),
+          source: (m['source'] ?? 'saavn').toString(),
+        );
+      }).where((t) => t.id.isNotEmpty && t.title.isNotEmpty).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<Track>> getAutoplayNext({
     required Track seed,
     required Set<String> excludeIds,
@@ -296,77 +388,27 @@ class RecommendationsService {
     int limit = 14,
   }) async {
     await _ensureTasteLoaded();
-    final seedArtists = extractArtistNames(seed.artist);
-    final seedPrimary = seedArtists.isNotEmpty ? seedArtists.first : seed.artist;
-    final seedCoArtist = seedArtists.length > 1 ? seedArtists[1] : null;
-    final seedPrimaryNorm = seedPrimary.toLowerCase();
-
     final tasteArtists = await _getTasteArtists(
       limit: 2,
       excludeArtist: seed.artist,
     );
 
-    // Exclude seed title + queue titles + recently skipped titles
+    // Exclude seed title + current queue + skipped + rolling last 80 suggestions!
     final excludedBaseTitles = <String>{
       baseTitleKey(seed.title),
-      ..._recentSkipKeys.take(15),
+      ..._recentSkipKeys.take(20),
+      ..._recentlySuggestedKeys,
     }..removeWhere((k) => k.isEmpty);
     for (final k in excludeCanonicalKeys) {
       final bk = baseTitleKey(k.split('|').first);
       if (bk.isNotEmpty) excludedBaseTitles.add(bk);
     }
 
-    // Parallel Spotify-style radio discovery:
-    // 1. Primary artist Deezer collaborative graph (works for ANY language/genre!)
-    // 2. Featured/co-artist Deezer collaborative graph (if collab track)
-    // 3. Seed artist top hits (mix 1–2 spaced out later, just like Spotify!)
-    // 4. Stream resolver co-listened related tracks
-    // 5. Light taste blend (only artists matching recent positive affinity)
-    final coSeed = seedCoArtist != null
-        ? Track(
-            id: '',
-            title: seed.title,
-            artist: seedCoArtist,
-            album: seed.album,
-            artworkUrl: seed.artworkUrl,
-            duration: seed.duration,
-            source: 'search',
-          )
-        : null;
-
-    final futures = await Future.wait<dynamic>([
-      _metadata.getDeezerRelatedTracks(seed, limit: limit + 14),
-      coSeed != null
-          ? _metadata.getDeezerRelatedTracks(coSeed, limit: 8)
-          : Future.value(const <Track>[]),
-      _metadata.searchTracks(seedPrimary, limit: 8),
-      _streamResolver.getRelatedTracks(seed, limit: limit + 6),
-      Future.wait(tasteArtists.map((ta) => _metadata.searchTracks(ta, limit: 4))),
-    ]);
-
-    // Preserve Deezer's top-hit ordering with gentle shuffle inside small windows
-    List<Track> softShuffle(List<Track> src) {
-      final copy = List<Track>.of(src);
-      final out = <Track>[];
-      for (var i = 0; i < copy.length; i += 4) {
-        final end = min(i + 4, copy.length);
-        final chunk = copy.sublist(i, end)..shuffle(_rng);
-        out.addAll(chunk);
-      }
-      return out;
-    }
-
-    final peerPool = softShuffle(futures[0] as List<Track>);
-    final coPeerPool = softShuffle(futures[1] as List<Track>);
-    final seedArtistPool = softShuffle(futures[2] as List<Track>);
-    final resolverPool = softShuffle(futures[3] as List<Track>);
-    final tastePool = softShuffle((futures[4] as List<List<Track>>).expand((e) => e).toList());
-
     final seenIds = <String>{...excludeIds, seed.id};
     final seenTitles = <String>{...excludedBaseTitles};
     final artistCounts = <String, int>{};
     final out = <Track>[];
-    String lastArtist = seedPrimaryNorm;
+    String lastArtist = primaryArtistKey(seed.artist);
 
     bool tryAdd(
       Track track, {
@@ -386,100 +428,69 @@ class RecommendationsService {
 
       seenIds.add(track.id);
       seenTitles.add(bk);
+      _rememberSuggested(bk);
       artistCounts[pa] = (artistCounts[pa] ?? 0) + 1;
       lastArtist = pa;
       out.add(track);
       return true;
     }
 
-    // Track-radio pacing (like Spotify Autoplay):
-    // Mostly peer collaborative hits, spaced with co-artist peers, 1 seed hit, & light taste
-    var pIdx = 0;
-    var cIdx = 0;
-    var rIdx = 0;
-    var sIdx = 0;
-    var tIdx = 0;
-    var seedAdded = 0;
-    var tasteAdded = 0;
-
-    for (var slot = 0; slot < limit * 2 && out.length < limit; slot++) {
-      final mod = slot % 6;
-      if (mod == 0 || mod == 1 || mod == 3) {
-        while (pIdx < peerPool.length && !tryAdd(peerPool[pIdx++])) {}
-      } else if (mod == 2) {
-        var added = false;
-        while (cIdx < coPeerPool.length) {
-          if (tryAdd(coPeerPool[cIdx++])) {
-            added = true;
-            break;
-          }
-        }
-        if (!added) {
-          while (rIdx < resolverPool.length && !tryAdd(resolverPool[rIdx++])) {}
-        }
-      } else if (mod == 4) {
-        if (seedAdded < 2 && slot >= 2) {
-          while (sIdx < seedArtistPool.length) {
-            if (tryAdd(seedArtistPool[sIdx++], maxPerArtist: 2)) {
-              seedAdded++;
-              break;
-            }
-          }
-        }
-        if (out.length <= slot && pIdx < peerPool.length) {
-          while (pIdx < peerPool.length && !tryAdd(peerPool[pIdx++])) {}
-        }
-      } else {
-        if (tasteAdded < 2 && tIdx < tastePool.length) {
-          if (tryAdd(tastePool[tIdx++], maxPerArtist: 1)) {
-            tasteAdded++;
-            continue;
-          }
-        }
-        while (pIdx < peerPool.length && !tryAdd(peerPool[pIdx++])) {}
-      }
-    }
-
-    // Fill any remaining slots from peers -> co-peers -> resolver (allowing relaxed spacing only at end)
-    final leftover = [...peerPool, ...coPeerPool, ...resolverPool, ...seedArtistPool, ...tastePool];
-    for (final t in leftover) {
+    // 1. Primary: Zylo Cloud Run AI Suggestion Engine (genre & language matched, fresh hits!)
+    final cloudRecs = await _fetchCloudSuggestions(
+      seed: seed,
+      topArtists: tasteArtists,
+      excludedTitleKeys: seenTitles,
+      excludeIds: seenIds,
+      limit: limit + 6,
+    );
+    for (final t in cloudRecs) {
       if (out.length >= limit) break;
-      tryAdd(t, maxPerArtist: 2, avoidConsecutiveArtist: true);
+      tryAdd(t, maxPerArtist: 1, avoidConsecutiveArtist: true);
     }
     if (out.length < limit) {
-      for (final t in leftover) {
+      for (final t in cloudRecs) {
         if (out.length >= limit) break;
-        tryAdd(t, maxPerArtist: 3, avoidConsecutiveArtist: false);
+        tryAdd(t, maxPerArtist: 2, avoidConsecutiveArtist: true);
       }
     }
 
-    // 2nd-hop expansion: pick a peer from our radio and expand its collaborative graph
-    if (out.length < limit && out.isNotEmpty) {
-      try {
-        final hopSeed = out[_rng.nextInt(out.length)];
-        final hopTracks = await _metadata.getDeezerRelatedTracks(hopSeed, limit: 14);
-        for (final t in softShuffle(hopTracks)) {
+    // 2. Fallback / Top-up: On-device Deezer graph + primary artist hits
+    if (out.length < limit) {
+      final futures = await Future.wait<List<Track>>([
+        _metadata.getDeezerRelatedTracks(seed, limit: limit + 10),
+        _streamResolver.getRelatedTracks(seed, limit: limit + 4),
+      ]);
+      final fallbackPool = <Track>[...futures[0], ...futures[1]]..shuffle(_rng);
+      for (final t in fallbackPool) {
+        if (out.length >= limit) break;
+        tryAdd(t, maxPerArtist: 1, avoidConsecutiveArtist: true);
+      }
+      if (out.length < limit) {
+        for (final t in fallbackPool) {
           if (out.length >= limit) break;
-          tryAdd(t, maxPerArtist: 2);
+          tryAdd(t, maxPerArtist: 2, avoidConsecutiveArtist: true);
         }
-      } catch (_) {}
+      }
     }
 
-    // Endless safety net only if everything else ran completely dry
-    if (out.length < limit) {
-      try {
-        final charts = await _metadata.getTrendingCharts(limit: 25);
-        for (final t in softShuffle(charts)) {
-          if (out.length >= limit) break;
-          tryAdd(t, maxPerArtist: 2);
-        }
-      } catch (_) {}
+    // 3. Last resort only if rolling 80-song history excluded almost everything:
+    // clear ONLY oldest half of recently suggested memory and draw fresh real trending charts
+    if (out.length < 4) {
+      if (_recentlySuggestedKeys.length > 20) {
+        _recentlySuggestedKeys.removeRange(0, _recentlySuggestedKeys.length ~/ 2);
+      }
+      final charts = await _metadata.getTrendingCharts(limit: 28);
+      charts.shuffle(_rng);
+      for (final t in charts) {
+        if (out.length >= limit) break;
+        tryAdd(t, maxPerArtist: 2, avoidConsecutiveArtist: true);
+      }
     }
 
     return out;
   }
 
-  /// Builds Spotify-style "Top Picks For You" seeded from recent listens.
+  /// Builds "Top Picks For You" seeded from recently played artists/tracks.
   Future<List<Track>> getTopPicksForYou({int limit = 16}) async {
     final recent = await _storage.getRecentlyPlayed(limit: 12);
     if (recent.isEmpty) {
@@ -491,26 +502,30 @@ class RecommendationsService {
     final picks = <Track>[];
     final seenTitles = recent.map((t) => baseTitleKey(t.title)).toSet();
 
-    final lists = await Future.wait<List<Track>>([
-      _metadata.getDeezerRelatedTracks(seed, limit: limit + 6),
-      if (recent.length > 1)
-        _metadata.getDeezerRelatedTracks(recent[1], limit: 8),
-      if (topArtists.isNotEmpty)
-        _metadata.searchTracks(topArtists.first, limit: 6),
-    ]);
-
-    for (var rank = 0; rank < 10 && picks.length < limit; rank++) {
-      for (final list in lists) {
-        if (rank >= list.length || picks.length >= limit) continue;
-        final track = list[rank];
-        if (isJunkSuggestion(track, seed: seed) || isSkippedArtist(track.artist)) {
-          continue;
-        }
-        final bk = baseTitleKey(track.title);
-        if (bk.isNotEmpty && seenTitles.add(bk)) {
-          picks.add(track);
-        }
+    final cloud = await _fetchCloudSuggestions(
+      seed: seed,
+      topArtists: topArtists,
+      excludedTitleKeys: seenTitles,
+      excludeIds: recent.map((t) => t.id).toSet(),
+      limit: limit + 4,
+    );
+    for (final track in cloud) {
+      if (isJunkSuggestion(track, seed: seed) || isSkippedArtist(track.artist)) {
+        continue;
       }
+      final bk = baseTitleKey(track.title);
+      if (bk.isNotEmpty && seenTitles.add(bk)) picks.add(track);
+      if (picks.length >= limit) return picks;
+    }
+
+    final fallback = await _metadata.getDeezerRelatedTracks(seed, limit: limit);
+    for (final track in fallback) {
+      if (isJunkSuggestion(track, seed: seed) || isSkippedArtist(track.artist)) {
+        continue;
+      }
+      final bk = baseTitleKey(track.title);
+      if (bk.isNotEmpty && seenTitles.add(bk)) picks.add(track);
+      if (picks.length >= limit) break;
     }
 
     if (picks.length < 6) {

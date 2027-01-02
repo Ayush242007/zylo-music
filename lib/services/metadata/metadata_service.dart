@@ -362,18 +362,97 @@ class MetadataService {
   }
 
   Future<List<Track>> getTrendingCharts({int limit = 20}) async {
-    final cacheKey = 'charts_tracks:$limit';
+    final cacheKey = 'charts_tracks_v2:$limit';
     final cached = await _storage.getJsonCache(cacheKey);
     if (cached is List) {
-      return cached
+      final list = cached
           .whereType<Map<String, dynamic>>()
           .map(Track.fromJson)
           .toList();
+      if (list.isNotEmpty) return list;
     }
 
+    // 1. Primary: Zylo live Indian/Global curated trending endpoint (works on Jio/Airtel 5G)
+    try {
+      final uri = Uri.parse('https://zylo-music.cloud.run/api/trending');
+      final response = await _client.get(uri).timeout(const Duration(seconds: 7));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final buckets = <List<dynamic>>[
+          (data['bollywood'] as List?) ?? const [],
+          (data['punjabi'] as List?) ?? const [],
+          (data['indie'] as List?) ?? const [],
+          (data['global'] as List?) ?? const [],
+        ];
+        final interleaved = <Track>[];
+        for (var i = 0; i < 12 && interleaved.length < limit; i++) {
+          for (final b in buckets) {
+            if (i < b.length && interleaved.length < limit && b[i] is Map<String, dynamic>) {
+              final m = b[i] as Map<String, dynamic>;
+              final title = (m['title'] ?? '').toString().trim();
+              final artist = (m['artist'] ?? '').toString().trim();
+              if (title.isEmpty) continue;
+              interleaved.add(Track(
+                id: (m['id'] ?? 'zy_${title.hashCode}').toString(),
+                title: title,
+                artist: artist.isEmpty ? 'Unknown Artist' : artist,
+                album: (m['album'] ?? '').toString(),
+                artworkUrl: (m['artworkUrl'] ?? '').toString(),
+                duration: Duration(seconds: ((m['duration'] as num?)?.toInt() ?? 0)),
+                source: (m['source'] ?? 'saavn').toString(),
+              ));
+            }
+          }
+        }
+        if (interleaved.isNotEmpty) {
+          await _storage.setJsonCache(
+            cacheKey,
+            interleaved.map((t) => t.toJson()).toList(),
+            const Duration(hours: 3),
+          );
+          return interleaved;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Apple Music India RSS real chart (never returns fake "Top 50 Global" spam tracks!)
+    try {
+      final rssUri = Uri.parse(
+        'https://rss.applemarketingtools.com/api/v2/in/music/most-played/${limit.clamp(10, 40)}/songs.json',
+      );
+      final resp = await _client.get(rssUri).timeout(const Duration(seconds: 7));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final results = ((data['feed'] as Map<String, dynamic>?)?['results'] as List?) ?? const [];
+        final tracks = results.whereType<Map<String, dynamic>>().map((item) {
+          final art = (item['artworkUrl100'] ?? '')
+              .toString()
+              .replaceAll('100x100bb', '600x600bb');
+          return Track(
+            id: 'am_${item['id']}',
+            title: (item['name'] ?? '').toString().trim(),
+            artist: (item['artistName'] ?? 'Unknown Artist').toString().trim(),
+            album: (item['collectionName'] ?? '').toString().trim(),
+            artworkUrl: art,
+            duration: Duration.zero,
+            source: 'itunes',
+          );
+        }).where((t) => t.title.isNotEmpty).toList();
+        if (tracks.isNotEmpty) {
+          await _storage.setJsonCache(
+            cacheKey,
+            tracks.map((t) => t.toJson()).toList(),
+            const Duration(hours: 4),
+          );
+          return tracks;
+        }
+      }
+    } catch (_) {}
+
+    // 3. Deezer real chart endpoint
     try {
       final uri = Uri.parse('${AppConstants.deezerBaseUrl}/chart/0/tracks?limit=$limit');
-      final response = await _client.get(uri).timeout(const Duration(seconds: 10));
+      final response = await _client.get(uri).timeout(const Duration(seconds: 7));
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
         final items = (data['data'] as List?) ?? const [];
@@ -385,16 +464,15 @@ class MetadataService {
           await _storage.setJsonCache(
             cacheKey,
             tracks.map((t) => t.toJson()).toList(),
-            const Duration(hours: 6),
+            const Duration(hours: 4),
           );
           return tracks;
         }
       }
-    } catch (_) {
-      // Fall through to iTunes fallback search.
-    }
+    } catch (_) {}
 
-    return searchTracks('top hits global', limit: limit);
+    // Never search literal "top hits global" — use clean real artists instead.
+    return searchTracks('Arijit Singh', limit: limit);
   }
 
   Future<List<Track>> getAlbumTracks(Album album) async {

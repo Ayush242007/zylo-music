@@ -781,13 +781,15 @@ app.get('/api/health', (req, res) => {
 });
 
 const JUNK_HOME_TERMS = [
-  'trending', 'top hits', 'love songs', 'jukebox', 'non stop', 'non-stop',
+  'trending', 'top 50', 'top 100', 'top 40', 'top hits', 'global ', 'hardcore',
+  'dancefloor', 'techno bangers', 'hits 200', 'hits 201', 'hits 202', '(updated)',
+  'gym ', 'love songs', 'jukebox', 'non stop', 'non-stop', 'trance dance',
   'mashup', 'lofi', 'lo-fi', 'slowed', 'reverb', '8d', 'karaoke',
   'instrumental', 'ringtone', 'bgm', 'compilation', 'best of', 'mega mix',
   'megamix', 'dj mix', 'dj remix', 'party mix', 'remix', 'sped up', 'nightcore', 'cover',
   'tribute', 'workout mix', 'sad songs', 'sad version', 'female version', 'male version',
   'romantic hits', 'playlist', 'vol.', 'vol ', 'status', 'whatsapp', 'dialogue',
-  'podcast', 'bhajan', 'aarti', 'chalisa', 'kirtan',
+  'podcast', 'bhajan', 'aarti', 'chalisa', 'kirtan', 'full album', 'full video',
   'christmas', 'jingle', 'holiday', 'santa', 'noel', 'carol', 'navidad',
   'feliz', 'sleigh', 'mistletoe', 'underneath the tree', 'my only wish',
   'arabic version', 'telugu', 'tamil', 'malayalam', 'kannada', 'unplugged',
@@ -809,6 +811,14 @@ function isJunkHomeTrack(track) {
   if (track.duration && (track.duration < 95 || track.duration > 540)) return true;
   const hay = `${track.title} ${track.album || ''}`.toLowerCase();
   if (JUNK_HOME_TERMS.some((term) => hay.includes(term))) return true;
+  const aLow = String(track.artist || '').toLowerCase();
+  if (/(dancefloor hits|techno bangers|top 50|top 100|hits 201|hits 202|gym )/.test(aLow)) {
+    return true;
+  }
+  // Reject self-titled spam entries ("Beenie Man — Beenie Man")
+  const tn = normalizeText(track.title);
+  const an = normalizeText(primaryArtist(track.artist || ''));
+  if (tn && an && tn === an) return true;
   // Reject very messy placeholder titles
   if (/^\W+$/.test(track.title) || track.title.length > 72) return true;
   return false;
