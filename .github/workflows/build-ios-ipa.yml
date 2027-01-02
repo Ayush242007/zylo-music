@@ -89,8 +89,18 @@ jobs:
             if [ -f "$ext/$name" ]; then
               chmod 755 "$ext/$name"
             fi
-            echo "Embedded widget extension: $ext"
+            # Embed App Group entitlement into the Mach-O header so sideloaders
+            # (AltStore / SideStore / Feather / iPASide / Xcode) detect & grant it!
+            if [ -f "ios/ZyloWidget/ZyloWidgetExtension.entitlements" ]; then
+              codesign --force --sign - --entitlements "ios/ZyloWidget/ZyloWidgetExtension.entitlements" "$ext" || true
+            fi
+            echo "Embedded & entitled widget extension: $ext"
           done
+          if [ -f "ios/Runner/Runner.entitlements" ]; then
+            codesign --force --sign - --entitlements "ios/Runner/Runner.entitlements" Payload/Runner.app || true
+            echo "Embedded App Group entitlement into Runner.app:"
+            codesign -d --entitlements - Payload/Runner.app || true
+          fi
           ditto -c -k --norsrc --keepParent Payload "build/ipa/${{ steps.version.outputs.ipa_name }}"
           rm -rf Payload
           ls -lh "build/ipa/${{ steps.version.outputs.ipa_name }}"

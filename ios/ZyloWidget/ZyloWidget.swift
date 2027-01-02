@@ -311,32 +311,32 @@ struct ZyloMediumLandscapeWidget: View {
 
   var body: some View {
     GeometryReader { geo in
-      let artW = geo.size.width * 0.58
+      let artW = geo.size.width * 0.64
 
       ZStack(alignment: .leading) {
-        // 1. Deep dominant ambient wash covering the entire widget.
+        // 1. Continuous seamless dominant ambient wash covering 100% of the widget (ZERO seams!).
         LinearGradient(
-          colors: [
-            data.dominantColor.opacity(0.96),
-            Color(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 14.0 / 255.0),
-          ],
+          gradient: Gradient(stops: [
+            .init(color: data.dominantColor, location: 0.0),
+            .init(color: data.dominantColor.opacity(0.95), location: 0.42),
+            .init(color: Color(red: 12.0 / 255.0, green: 11.0 / 255.0, blue: 16.0 / 255.0), location: 1.0),
+          ]),
           startPoint: .leading,
           endPoint: .trailing
         )
 
-        // 2. Full-bleed left artwork edge-to-edge (zero margin/padding!).
+        // 2. Full-bleed left artwork edge-to-edge, alpha-masked cleanly into background (ZERO hard line!).
         ZyloFullBleedArt(image: data.artwork)
           .frame(width: artW, height: geo.size.height)
           .clipped()
-          .overlay(
-            // Silky multi-stop horizontal feather melting art seamlessly into the dominant color.
+          .mask(
             LinearGradient(
               gradient: Gradient(stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .clear, location: 0.34),
-                .init(color: data.dominantColor.opacity(0.55), location: 0.68),
-                .init(color: data.dominantColor.opacity(0.95), location: 0.90),
-                .init(color: data.dominantColor, location: 1.0),
+                .init(color: .white, location: 0.0),
+                .init(color: .white, location: 0.30),
+                .init(color: .white.opacity(0.62), location: 0.56),
+                .init(color: .white.opacity(0.16), location: 0.80),
+                .init(color: .clear, location: 1.0),
               ]),
               startPoint: .leading,
               endPoint: .trailing
@@ -345,7 +345,7 @@ struct ZyloMediumLandscapeWidget: View {
 
         // 3. Soft ambient vertical vignette for crisp text readability.
         LinearGradient(
-          colors: [.black.opacity(0.08), .clear, .black.opacity(0.32)],
+          colors: [.black.opacity(0.06), .clear, .black.opacity(0.30)],
           startPoint: .top,
           endPoint: .bottom
         )
