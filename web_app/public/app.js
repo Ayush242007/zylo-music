@@ -3290,15 +3290,95 @@
   // UI Events
   // ---------------------------------------------------------------------------
 
+  const tabBarEl = $('tabBar');
+  const tabPillEl = $('tabPill');
   const tabButtons = [...document.querySelectorAll('.tab-item')];
+  let tabPillAnim = null;
+  let tabPillCurrentIdx = Math.max(0, tabButtons.findIndex((b) => b.classList.contains('active')));
+
+  function getTabPillMetrics(idx) {
+    if (!tabBarEl || !tabButtons[idx]) return { x: 6, w: 64 };
+    const barRect = tabBarEl.getBoundingClientRect();
+    const btnRect = tabButtons[idx].getBoundingClientRect();
+    const inset = 3;
+    return {
+      x: Math.max(4, btnRect.left - barRect.left + inset),
+      w: Math.max(36, btnRect.width - inset * 2),
+    };
+  }
+
+  function placeTabPillInstant(idx) {
+    if (!tabPillEl) return;
+    const { x, w } = getTabPillMetrics(idx);
+    tabPillEl.style.width = `${w}px`;
+    tabPillEl.style.transform = `translate3d(${x}px, 0, 0) scaleX(1)`;
+  }
+
+  function animateTabPill(fromIdx, toIdx) {
+    if (!tabPillEl) return;
+    if (tabPillAnim) {
+      try { tabPillAnim.cancel(); } catch {}
+      tabPillAnim = null;
+    }
+    const from = getTabPillMetrics(fromIdx);
+    const to = getTabPillMetrics(toIdx);
+    tabPillEl.style.width = `${to.w}px`;
+
+    if (prefersReducedMotion() || fromIdx === toIdx) {
+      placeTabPillInstant(toIdx);
+      return;
+    }
+
+    // Stretch smoothly across the gap first (big pill), then snap crisply onto the target tab!
+    const goingRight = to.x > from.x;
+    const spanLeft = goingRight ? from.x : to.x;
+    const spanRight = goingRight ? (to.x + to.w) : (from.x + from.w);
+    const spanW = spanRight - spanLeft;
+    const stretchScale = Math.min(2.6, Math.max(1.28, (spanW * 0.82) / to.w));
+    const stretchX = goingRight
+      ? from.x + (to.x - from.x) * 0.24
+      : Math.max(4, to.x - (from.x - to.x) * 0.06);
+
+    tabPillAnim = tabPillEl.animate(
+      [
+        { transform: `translate3d(${from.x}px, 0, 0) scaleX(1)` },
+        { transform: `translate3d(${stretchX}px, 0, 0) scaleX(${stretchScale})`, offset: 0.44 },
+        { transform: `translate3d(${to.x}px, 0, 0) scaleX(0.94)`, offset: 0.82 },
+        { transform: `translate3d(${to.x}px, 0, 0) scaleX(1)` },
+      ],
+      { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'none' },
+    );
+    tabPillAnim.onfinish = () => {
+      tabPillAnim = null;
+      placeTabPillInstant(toIdx);
+    };
+  }
+
+  function triggerSearchPop(btn) {
+    if (!btn || prefersReducedMotion()) return;
+    btn.classList.remove('is-popping');
+    void btn.offsetWidth;
+    btn.classList.add('is-popping');
+    setTimeout(() => btn.classList.remove('is-popping'), 520);
+  }
+
+  // Initial pill alignment + keep locked on resize / rotate
+  requestAnimationFrame(() => placeTabPillInstant(tabPillCurrentIdx));
+  window.addEventListener('resize', () => placeTabPillInstant(tabPillCurrentIdx));
+
   tabButtons.forEach((btn, idx) => {
     btn.addEventListener('click', () => {
+      const isSearch = btn.dataset.tab === 'search';
+      if (isSearch) triggerSearchPop(btn);
       if (idx === lastTabIndex) return;
-      const dirCls = idx > lastTabIndex ? 'slide-right' : 'slide-left';
+      const prevIdx = lastTabIndex;
+      const dirCls = idx > prevIdx ? 'slide-right' : 'slide-left';
       lastTabIndex = idx;
+      tabPillCurrentIdx = idx;
       tabButtons.forEach((b) => b.classList.remove('active'));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active', 'slide-right', 'slide-left'));
       btn.classList.add('active');
+      animateTabPill(prevIdx, idx);
       const panel = $(`tab-${btn.dataset.tab}`);
       panel.classList.add('active');
       if (!prefersReducedMotion()) panel.classList.add(dirCls);
