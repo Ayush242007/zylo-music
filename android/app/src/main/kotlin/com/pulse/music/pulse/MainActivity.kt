@@ -69,6 +69,11 @@ class MainActivity : AudioServiceActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            ZyloWidgetBridge.CHANNEL
+        ).setMethodCallHandler(ZyloWidgetBridge(applicationContext))
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             "zylo/system"
         ).setMethodCallHandler { call, result ->
             when (call.method) {

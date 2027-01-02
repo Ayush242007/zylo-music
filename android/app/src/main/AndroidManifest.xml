@@ -66,6 +66,43 @@
             </intent-filter>
         </receiver>
 
+        <!-- Zylo Home Screen Widget: Compact 4x1 Bar -->
+        <receiver
+            android:name=".ZyloMiniWidgetProvider"
+            android:label="@string/widget_mini_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/zylo_mini_widget_info" />
+        </receiver>
+
+        <!-- Zylo Home Screen Widget: Rich 4x2 Now Playing Card -->
+        <receiver
+            android:name=".ZyloCardWidgetProvider"
+            android:label="@string/widget_card_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/zylo_card_widget_info" />
+        </receiver>
+
+        <!-- Zylo Home Screen Widget action broadcaster -->
+        <receiver
+            android:name=".ZyloWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.pulse.music.pulse.WIDGET_PLAY_PAUSE" />
+                <action android:name="com.pulse.music.pulse.WIDGET_NEXT" />
+                <action android:name="com.pulse.music.pulse.WIDGET_PREVIOUS" />
+            </intent-filter>
+        </receiver>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

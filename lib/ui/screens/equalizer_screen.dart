@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -11,6 +13,7 @@ class EqualizerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final eq = context.watch<EqualizerService>();
+    final isApple = Platform.isIOS || Platform.isMacOS;
 
     return Scaffold(
       appBar: AppBar(
@@ -41,9 +44,15 @@ class EqualizerScreen extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: PulseTheme.hairline),
               ),
-              child: const Text(
-                '10-band DynamicsProcessing EQ requires Android 9 (API 28) or newer.',
-                style: TextStyle(color: PulseTheme.textSecondary, fontSize: 13),
+              child: Text(
+                isApple
+                    ? "On ${Platform.isIOS ? 'iPhone' : 'Mac'}, Apple's AVPlayer does not expose a live 10-band EQ tap for streamed HTTPS tracks. Use your system audio / AirPods EQ settings for tuning — Zylo's built-in 10-band DynamicsProcessing EQ runs natively on Android 9+."
+                    : '10-band DynamicsProcessing EQ requires Android 9 (API 28) or newer.',
+                style: const TextStyle(
+                  color: PulseTheme.textSecondary,
+                  fontSize: 13,
+                  height: 1.45,
+                ),
               ),
             ),
 

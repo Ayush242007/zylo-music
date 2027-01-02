@@ -54,6 +54,12 @@ jobs:
           cd ios
           pod install --repo-update || pod install
 
+      - name: Attach iOS WidgetKit Extension (ZyloWidgetExtension)
+        env:
+          ZYLO_NO_CODESIGN: '1'
+        run: |
+          ruby ios/add_widget_target.rb
+
       - name: Build unsigned iOS release (.app)
         run: |
           flutter build ios --release --no-codesign
@@ -68,13 +74,22 @@ jobs:
           rm -rf build/ipa Payload
           mkdir -p Payload build/ipa
           ditto "$APP_PATH" Payload/Runner.app
-          # Ensure main app and all embedded framework binaries have executable permissions
+          # Ensure main app, embedded frameworks, and WidgetKit extension binaries are executable
           chmod 755 Payload/Runner.app/Runner
           for fw in Payload/Runner.app/Frameworks/*.framework; do
+            [ -d "$fw" ] || continue
             name=$(basename "$fw" .framework)
             if [ -f "$fw/$name" ]; then
               chmod 755 "$fw/$name"
             fi
+          done
+          for ext in Payload/Runner.app/PlugIns/*.appex; do
+            [ -d "$ext" ] || continue
+            name=$(basename "$ext" .appex)
+            if [ -f "$ext/$name" ]; then
+              chmod 755 "$ext/$name"
+            fi
+            echo "Embedded widget extension: $ext"
           done
           ditto -c -k --norsrc --keepParent Payload "build/ipa/${{ steps.version.outputs.ipa_name }}"
           rm -rf Payload

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -591,7 +593,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ? 'Checking GitHub Releases…'
                           : (ota.errorMessage ??
                               ota.statusMessage ??
-                              'Installed: v${ota.currentVersion} • Updates install inside Zylo'),
+                              (Platform.isIOS
+                                  ? 'Installed: v${ota.currentVersion} • Checks GitHub for newer .ipa'
+                                  : Platform.isMacOS
+                                      ? 'Installed: v${ota.currentVersion} • Checks GitHub for newer .dmg'
+                                      : 'Installed: v${ota.currentVersion} • Updates install inside Zylo')),
                       style: TextStyle(
                         color: ota.errorMessage != null
                             ? const Color(0xFFFF8A82)

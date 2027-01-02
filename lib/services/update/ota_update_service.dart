@@ -110,10 +110,10 @@ class OtaUpdateService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Checks GitHub Releases API for a newer APK.
-  /// Returns the [AppUpdateInfo] if an update is available, else null.
+  /// Checks GitHub Releases API for a newer build for the current platform
+  /// (`.apk` on Android, `.ipa` on iOS, `.dmg` on macOS).
   Future<AppUpdateInfo?> checkForUpdates({bool manual = false}) async {
-    if (!Platform.isAndroid || _isChecking || _isDownloading) return _availableUpdate;
+    if (_isChecking || _isDownloading) return _availableUpdate;
     _isChecking = true;
     _errorMessage = null;
     if (manual) _statusMessage = 'Checking for updates…';
@@ -123,12 +123,17 @@ class OtaUpdateService extends ChangeNotifier {
       final uri = Uri.parse(
         'https://api.github.com/repos/${AppConstants.githubRepo}/releases/latest',
       );
+      final ua = Platform.isIOS
+          ? 'ZyloIOSUpdater/${AppConstants.appVersion}'
+          : Platform.isMacOS
+              ? 'ZyloMacUpdater/${AppConstants.appVersion}'
+              : 'ZyloAndroidUpdater/${AppConstants.appVersion}';
       final res = await http
           .get(
             uri,
-            headers: const {
+            headers: {
               'Accept': 'application/vnd.github+json',
-              'User-Agent': 'ZyloAndroidUpdater/${AppConstants.appVersion}',
+              'User-Agent': ua,
             },
           )
           .timeout(const Duration(seconds: 10));
@@ -151,24 +156,38 @@ class OtaUpdateService extends ChangeNotifier {
         return null;
       }
 
+      final desiredExt = Platform.isIOS
+          ? '.ipa'
+          : Platform.isMacOS
+              ? '.dmg'
+              : '.apk';
       final assets = (data['assets'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>()
           .toList();
-      final apkAsset = assets.firstWhere(
-        (a) => (a['name'] as String? ?? '').toLowerCase().endsWith('.apk'),
+      final matchingAsset = assets.firstWhere(
+        (a) => (a['name'] as String? ?? '').toLowerCase().endsWith(desiredExt),
         orElse: () => <String, dynamic>{},
       );
-      final dlUrl = (apkAsset['browser_download_url'] as String? ?? '').trim();
+      final fallbackReleaseUrl = (data['html_url'] as String? ?? '').trim();
+      final assetUrl =
+          (matchingAsset['browser_download_url'] as String? ?? '').trim();
+      final dlUrl = assetUrl.isNotEmpty
+          ? assetUrl
+          : (Platform.isAndroid ? '' : fallbackReleaseUrl);
       if (dlUrl.isEmpty) {
         _availableUpdate = null;
-        if (manual) _statusMessage = 'Latest release has no APK attached.';
+        if (manual) {
+          _statusMessage = 'Latest release has no $desiredExt attached.';
+        }
         return null;
       }
 
       final isNewer = compareVersions(remoteVersion, _currentVersion) > 0;
       if (!isNewer) {
         _availableUpdate = null;
-        if (manual) _statusMessage = 'You are on the latest version (v$_currentVersion).';
+        if (manual) {
+          _statusMessage = 'You are on the latest version (v$_currentVersion).';
+        }
         return null;
       }
 
@@ -186,8 +205,10 @@ class OtaUpdateService extends ChangeNotifier {
             : 'Zylo v$remoteVersion',
         notes: (data['body'] as String? ?? '').trim(),
         downloadUrl: dlUrl,
-        assetName: (apkAsset['name'] as String? ?? 'Zylo-v$remoteVersion.apk').trim(),
-        sizeBytes: (apkAsset['size'] as num?)?.toInt() ?? 0,
+        assetName: (matchingAsset['name'] as String? ??
+                'Zylo-v$remoteVersion$desiredExt')
+            .trim(),
+        sizeBytes: (matchingAsset['size'] as num?)?.toInt() ?? 0,
         publishedAt: DateTime.tryParse(data['published_at'] as String? ?? ''),
       );
 
@@ -202,6 +223,27 @@ class OtaUpdateService extends ChangeNotifier {
       _isChecking = false;
       notifyListeners();
     }
+  }
+
+  /// Opens the platform update download link externally on iOS/macOS.
+  Future<bool> openExternalUpdate(AppUpdateInfo info) async {
+    try {
+      if (Platform.isMacOS) {
+        await Process.run('open', [info.downloadUrl]);
+        return true;
+      }
+      if (Platform.isIOS) {
+        const widgetChannel = MethodChannel('com.zylo.music/widget');
+        final ok = await widgetChannel.invokeMethod<bool>(
+          'openExternalUrl',
+          {'url': info.downloadUrl},
+        );
+        return ok ?? false;
+      }
+    } catch (e) {
+      debugPrint('[ZyloOTA] openExternalUpdate failed: $e');
+    }
+    return false;
   }
 
   Future<void> skipVersion(String version) async {

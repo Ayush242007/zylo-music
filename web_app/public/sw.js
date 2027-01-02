@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zylo-shell-v29';
+const CACHE_NAME = 'zylo-shell-v30';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

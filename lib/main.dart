@@ -24,6 +24,7 @@ import 'services/stream_resolver/audio_source_resolver.dart';
 import 'services/stream_resolver/hybrid_audio_resolver.dart';
 import 'services/stream_resolver/preload_cache_service.dart';
 import 'services/update/ota_update_service.dart';
+import 'services/widget/home_widget_service.dart';
 import 'state/library_controller.dart';
 import 'state/player_controller.dart';
 import 'ui/screens/access_paused_screen.dart';
@@ -208,6 +209,22 @@ Future<void> main() async {
     }
   });
 
+  final homeWidgetService = HomeWidgetService(
+    audioHandler: audioHandler,
+    onOpenNowPlaying: () {
+      if (playerController.hasTrack && !isOpeningNowPlaying) {
+        final ctx = ZyloApp.navKey.currentContext;
+        if (ctx != null) {
+          isOpeningNowPlaying = true;
+          NowPlayingScreen.show(ctx).whenComplete(() {
+            isOpeningNowPlaying = false;
+          });
+        }
+      }
+    },
+  );
+  unawaited(homeWidgetService.init());
+
   final otaUpdateService = OtaUpdateService();
   unawaited(otaUpdateService.init());
 
@@ -217,8 +234,8 @@ Future<void> main() async {
     }),
   );
 
-  // Silent non-blocking Android APK update check against GitHub Releases
-  if (Platform.isAndroid) {
+  // Silent non-blocking update check against GitHub Releases (APK / IPA / DMG)
+  if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
     unawaited(
       Future<void>.delayed(const Duration(seconds: 3)).then((_) async {
         final update = await otaUpdateService.checkForUpdates(manual: false);

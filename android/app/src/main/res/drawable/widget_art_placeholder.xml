@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:startColor="#FFFA2D48"
+                android:endColor="#FFB81D3A" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
+    <item
+        android:gravity="center"
+        android:width="24dp"
+        android:height="24dp"
+        android:drawable="@drawable/ic_stat_zylo" />
+</layer-list>

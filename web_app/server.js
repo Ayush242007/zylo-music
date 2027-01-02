@@ -774,7 +774,7 @@ async function resolveYouTubeEmbed({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '2.0.0', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '2.1.0', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [

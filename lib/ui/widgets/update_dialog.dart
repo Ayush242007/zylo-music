@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -237,18 +240,81 @@ class _UpdateSheet extends StatelessWidget {
                   ),
                 ),
                 onPressed: () async {
-                  final res = await ota.downloadAndInstall(update);
-                  if (res == 'STARTED' && context.mounted) {
-                    Navigator.of(context).pop();
+                  if (Platform.isAndroid) {
+                    final res = await ota.downloadAndInstall(update);
+                    if (res == 'STARTED' && context.mounted) {
+                      Navigator.of(context).pop();
+                    }
+                  } else {
+                    final opened = await ota.openExternalUpdate(update);
+                    if (!opened) {
+                      await Clipboard.setData(
+                        ClipboardData(text: update.downloadUrl),
+                      );
+                    }
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            opened
+                                ? 'Opening ${update.assetName} download…'
+                                : 'Download link copied to clipboard!',
+                          ),
+                        ),
+                      );
+                      Navigator.of(context).pop();
+                    }
                   }
                 },
-                icon: const Icon(Icons.download_rounded, size: 20),
-                label: const Text(
-                  'Update Now',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5),
+                icon: Icon(
+                  Platform.isAndroid
+                      ? Icons.download_rounded
+                      : Icons.open_in_new_rounded,
+                  size: 20,
+                ),
+                label: Text(
+                  Platform.isIOS
+                      ? 'Download .IPA'
+                      : Platform.isMacOS
+                          ? 'Download .DMG'
+                          : 'Update Now',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15.5,
+                  ),
                 ),
               ),
             ),
+            if (!Platform.isAndroid) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white24),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () async {
+                    await Clipboard.setData(
+                      ClipboardData(text: update.downloadUrl),
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Download link copied!'),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 17),
+                  label: const Text('Copy Download Link'),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Row(
               children: [
