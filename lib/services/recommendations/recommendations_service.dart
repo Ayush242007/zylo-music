@@ -9,15 +9,28 @@ import '../metadata/metadata_service.dart';
 import '../storage/local_storage_service.dart';
 import '../stream_resolver/audio_source_resolver.dart';
 
-/// 100% free, zero-API-key infinite Smart Play & taste-learning radio engine.
+class _SceneConfig {
+  const _SceneConfig({
+    required this.id,
+    required this.artists,
+    required this.freshQueries,
+  });
+
+  final String id;
+  final List<String> artists;
+  final List<String> freshQueries;
+}
+
+/// 100% free, zero-API-key Smart Play & taste-learning radio engine.
 ///
-/// Combines:
-/// 1. Deezer public `artist/{id}/related` + 2nd-hop expansion (same-vibe peers)
-/// 2. Saavn / YouTube related tracks (Bollywood, Punjabi & indie coverage)
-/// 3. On-device taste profile (`SharedPreferences` + SQLite history):
-///    - Play: +2   • Listen >45%: +3   • Like: +6   • Unlike: -2
-///    - Early manual skip (2–30s / <40%): -2 + short-term skipped-artist avoid list
-/// 4. Strict base-title deduplication + chart safety net so suggestions NEVER end!
+/// v2.0.1 upgrades:
+/// - Scene & language awareness (e.g., AP Dhillon -> fresh modern Punjabi wave
+///   peers like Karan Aujla, Shubh, Talwiinder, Diljit, Cheema Y, Arjan Dhillon)
+/// - Strict junk filter (blocks mashups, jukeboxes, slowed/reverb, 8D, lofi,
+///   remixes, ringtones, covers, bhajans, karaoke, sad/female versions, etc.)
+/// - Primary-artist extraction & scene-locked taste mixing so switching vibes
+///   never leaks unrelated genres into your queue
+/// - Multi-hop Deezer + fresh year-targeted queries so autoplay never runs dry
 class RecommendationsService {
   RecommendationsService({
     required this._metadata,
@@ -34,6 +47,235 @@ class RecommendationsService {
   final Map<String, int> _artistScores = {};
   final List<String> _recentSkipKeys = [];
   final List<String> _recentSkipArtists = [];
+
+  static const List<String> _junkTerms = [
+    'jukebox',
+    'mashup',
+    'non stop',
+    'non-stop',
+    'slowed',
+    'reverb',
+    'lofi',
+    'lo-fi',
+    '8d',
+    'karaoke',
+    'instrumental',
+    'ringtone',
+    'whatsapp',
+    'status',
+    'bgm',
+    'compilation',
+    'best of',
+    'mega mix',
+    'megamix',
+    'dj mix',
+    'party mix',
+    'dj remix',
+    'remix',
+    'sped up',
+    'nightcore',
+    'cover',
+    'tribute',
+    'workout mix',
+    'sad version',
+    'female version',
+    'male version',
+    'reprise',
+    'unplugged',
+    'acoustic version',
+    'dialogue',
+    'podcast',
+    'bhajan',
+    'aarti',
+    'chalisa',
+    'kirtan',
+    'christmas',
+    'jingle',
+    'vol.',
+    'playlist',
+  ];
+
+  static const List<_SceneConfig> _scenes = [
+    _SceneConfig(
+      id: 'punjabi_wave',
+      artists: [
+        'AP Dhillon',
+        'Karan Aujla',
+        'Shubh',
+        'Talwiinder',
+        'Diljit Dosanjh',
+        'Gurinder Gill',
+        'Shinda Kahlon',
+        'Prem Dhillon',
+        'Arjan Dhillon',
+        'Cheema Y',
+        'Navaan Sandhu',
+        'Tegi Pannu',
+        'Wazir Patar',
+        'Sidhu Moose Wala',
+        'Jassa Dhillon',
+        'Chani Nattan',
+        'Inderpal Moga',
+        'Hustinder',
+        'Nirvair Pannu',
+        'Harkirat Sangha',
+        'Gulab Sidhu',
+        'Jordan Sandhu',
+        'Dhanda Nyoliwala',
+        'Raf Saperra',
+        'PropheC',
+        'Ikky',
+        'Gminxr',
+        'MXRCI',
+        'Intense',
+        'Mani Longia',
+        'Garry Sandhu',
+        'Amrit Maan',
+        'R Nait',
+        'Harrdy Sandhu',
+        'Guru Randhawa',
+        'Parmish Verma',
+        'Amrinder Gill',
+        'Mankirt Aulakh',
+        'Khan Bhaini',
+        'Imran Khan',
+        'Bilal Saeed',
+        'Yo Yo Honey Singh',
+      ],
+      freshQueries: [
+        'latest punjabi songs 2026',
+        'new punjabi hits 2025',
+        'punjabi hip hop new songs',
+      ],
+    ),
+    _SceneConfig(
+      id: 'desi_hiphop',
+      artists: [
+        'KR\$NA',
+        'Seedhe Maut',
+        'Divine',
+        'Raftaar',
+        'Talha Anjum',
+        'Talhah Yunus',
+        'Young Stunners',
+        'Karma',
+        'King',
+        'Hanumankind',
+        'Yashraj',
+        'Ikka',
+        'MC Stan',
+        'Emiway Bantai',
+        'Bella',
+        'Paradox',
+        'Kalam Ink',
+        'Dino James',
+        'Raga',
+        'Chaar Diwaari',
+        'Prabh Deep',
+        'Naezy',
+      ],
+      freshQueries: [
+        'desi hip hop hits 2025',
+        'latest indian rap songs 2026',
+      ],
+    ),
+    _SceneConfig(
+      id: 'indie_urdu',
+      artists: [
+        'Bayaan',
+        'Sherazam',
+        'Hasan Raheem',
+        'Abdul Hannan',
+        'Kaifi Khalil',
+        'Anuv Jain',
+        'Prateek Kuhad',
+        'Mitraz',
+        'Aditya Rikhari',
+        'AUR',
+        'Zaeden',
+        'Ritviz',
+        'When Chai Met Toast',
+        'The Local Train',
+        'Osho Jain',
+        'Dikshant',
+        'Taba Chake',
+        'Rovalio',
+        'Maanu',
+        'Ali Sethi',
+        'Umair',
+        'Samar Jafri',
+        'Shamoon Ismail',
+        'Darshan Raval',
+      ],
+      freshQueries: [
+        'indian indie songs 2025',
+        'latest indie pop hindi 2026',
+      ],
+    ),
+    _SceneConfig(
+      id: 'bollywood_modern',
+      artists: [
+        'Arijit Singh',
+        'Pritam',
+        'Vishal Mishra',
+        'Jubin Nautiyal',
+        'B Praak',
+        'Shreya Ghoshal',
+        'Atif Aslam',
+        'Sachin-Jigar',
+        'Sachet-Parampara',
+        'Armaan Malik',
+        'Mohit Chauhan',
+        'KK',
+        'Mithoon',
+        'A.R. Rahman',
+        'Sonu Nigam',
+        'Stebin Ben',
+        'Varun Jain',
+        'Shilpa Rao',
+        'Jasleen Royal',
+        'Raghav Chaitanya',
+        'Amit Trivedi',
+        'Vishal-Shekhar',
+      ],
+      freshQueries: [
+        'latest bollywood songs 2026',
+        'new hindi hits 2025',
+      ],
+    ),
+    _SceneConfig(
+      id: 'global_pop_rnb',
+      artists: [
+        'The Weeknd',
+        'Drake',
+        'Travis Scott',
+        'SZA',
+        'Billie Eilish',
+        'Dua Lipa',
+        'Sabrina Carpenter',
+        'Post Malone',
+        'Kendrick Lamar',
+        'Bruno Mars',
+        'Justin Bieber',
+        'Ariana Grande',
+        'Taylor Swift',
+        'Central Cee',
+        'Future',
+        'Metro Boomin',
+        'Don Toliver',
+        'Kanye West',
+        'Frank Ocean',
+        'Daniel Caesar',
+        'Charlie Puth',
+        'Ed Sheeran',
+        'Coldplay',
+      ],
+      freshQueries: [
+        'top pop hits 2026',
+        'new english hip hop r&b 2025',
+      ],
+    ),
+  ];
 
   static final RegExp _suffixNoise = RegExp(
     r'\s*-\s*(?:from|ost|slowed|reverb|lofi|lo-fi|remix|acoustic|reprise|unplugged|live|version|instrumental|karaoke|cover|8d|sped up|nightcore|radio edit|edit|extended|original|male|female|sad|duet).*$',
@@ -59,6 +301,35 @@ class RecommendationsService {
         .where((s) => s.length >= 2 && s.toLowerCase() != 'unknown artist')
         .take(3)
         .toList();
+  }
+
+  static _SceneConfig? _detectScene(String artistRaw, [String titleRaw = '']) {
+    final hay = '${artistRaw.toLowerCase()} ${titleRaw.toLowerCase()}';
+    for (final scene in _scenes) {
+      for (final a in scene.artists) {
+        final al = a.toLowerCase();
+        if (hay.contains(al)) return scene;
+      }
+    }
+    if (RegExp(r'\b(punjabi|jatt|yaar|dil|gaddi|kudi|munda|velly|sher|pind)\b')
+        .hasMatch(hay)) {
+      return _scenes.first;
+    }
+    return null;
+  }
+
+  static bool isJunkSuggestion(Track track, {Track? seed}) {
+    if (track.title.trim().isEmpty || track.title.length > 72) return true;
+    final durSec = track.duration.inSeconds;
+    if (durSec > 0 && (durSec < 95 || durSec > 540)) return true;
+    final hay = '${track.title} ${track.album}'.toLowerCase();
+    final seedHay = '${seed?.title ?? ''} ${seed?.album ?? ''}'.toLowerCase();
+    for (final term in _junkTerms) {
+      if (hay.contains(term) && !seedHay.contains(term)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static bool isSameOrExcludedTitle(String candidateTitle, Set<String> excludedKeys) {
@@ -141,7 +412,6 @@ class RecommendationsService {
       } else {
         _artistScores[artist] = next;
       }
-      // If user explicitly plays or likes a previously skipped artist, un-ban them
       if (delta > 0) {
         final lower = artist.toLowerCase();
         _recentSkipArtists.removeWhere((x) => x.toLowerCase() == lower);
@@ -184,22 +454,29 @@ class RecommendationsService {
   Future<List<String>> _getTasteArtists({
     int limit = 4,
     String excludeArtist = '',
+    _SceneConfig? sceneFilter,
   }) async {
     await _ensureTasteLoaded();
     final combined = <String, int>{};
     final display = <String, String>{};
 
+    bool matchesScene(String name) {
+      if (sceneFilter == null) return true;
+      final lower = name.toLowerCase();
+      return sceneFilter.artists.any((a) => lower.contains(a.toLowerCase()));
+    }
+
     _artistScores.forEach((name, pts) {
-      if (pts <= 0 || isSkippedArtist(name)) return;
+      if (pts <= 0 || isSkippedArtist(name) || !matchesScene(name)) return;
       final key = name.toLowerCase();
       combined[key] = (combined[key] ?? 0) + pts;
       display[key] = name;
     });
 
-    final dbTop = await _storage.getTopArtists(limit: 10);
+    final dbTop = await _storage.getTopArtists(limit: 12);
     for (var i = 0; i < dbTop.length; i++) {
       final a = dbTop[i];
-      if (isSkippedArtist(a)) continue;
+      if (isSkippedArtist(a) || !matchesScene(a)) continue;
       final key = a.toLowerCase();
       combined[key] = (combined[key] ?? 0) + (8 - i).clamp(1, 8);
       display[key] ??= a;
@@ -221,13 +498,33 @@ class RecommendationsService {
     required Track seed,
     required Set<String> excludeIds,
     required Set<String> excludeCanonicalKeys,
-    int limit = 12,
+    int limit = 14,
   }) async {
     await _ensureTasteLoaded();
+    final scene = _detectScene(seed.artist, seed.title);
+    final seedPrimary = extractArtistNames(seed.artist).isNotEmpty
+        ? extractArtistNames(seed.artist).first.toLowerCase()
+        : '';
+
+    // Only pull taste artists that match the active music scene so switching
+    // to AP Dhillon stays locked onto fresh Punjabi hits!
     final tasteArtists = await _getTasteArtists(
       limit: 3,
       excludeArtist: seed.artist,
+      sceneFilter: scene,
     );
+
+    final scenePeers = <String>[];
+    if (scene != null) {
+      final pool = scene.artists
+          .where((a) =>
+              a.toLowerCase() != seedPrimary &&
+              !isSkippedArtist(a) &&
+              !tasteArtists.any((t) => t.toLowerCase() == a.toLowerCase()))
+          .toList()
+        ..shuffle(_rng);
+      scenePeers.addAll(pool.take(5));
+    }
 
     // Build strict excluded base-title set (seed + existing queue + recent skips)
     final excludedBaseTitles = <String>{
@@ -239,31 +536,55 @@ class RecommendationsService {
       if (bk.isNotEmpty) excludedBaseTitles.add(bk);
     }
 
-    // Parallel discovery: Deezer related + StreamResolver related + user taste artists
-    final futures = <Future<List<Track>>>[
-      _metadata.getDeezerRelatedTracks(seed, limit: limit + 10),
-      _streamResolver.getRelatedTracks(seed, limit: limit + 8),
-      for (final ta in tasteArtists) _metadata.searchTracks(ta, limit: 8),
-    ];
+    // Parallel discovery: scene peers (latest tracks!) + Deezer related + taste + resolver
+    final peerQueries = scenePeers.map((a) async {
+      final list = await _metadata.searchTracks('$a latest', limit: 6);
+      if (list.length >= 3) return list;
+      return _metadata.searchTracks(a, limit: 6);
+    }).toList();
 
-    final results = await Future.wait(futures);
-    final peerPool = <Track>[...results[0]]..shuffle(_rng);
-    final resolverPool = <Track>[...results[1]]..shuffle(_rng);
-    final tastePools = results
-        .skip(2)
-        .map((list) => List<Track>.of(list)..shuffle(_rng))
+    final freshSceneQuery = scene != null
+        ? _metadata.searchTracks(
+            scene.freshQueries[_rng.nextInt(scene.freshQueries.length)],
+            limit: 14,
+          )
+        : Future.value(const <Track>[]);
+
+    final futures = await Future.wait<dynamic>([
+      Future.wait(peerQueries),
+      freshSceneQuery,
+      _metadata.getDeezerRelatedTracks(seed, limit: limit + 8),
+      Future.wait(tasteArtists.map((ta) => _metadata.searchTracks(ta, limit: 6))),
+      _streamResolver.getRelatedTracks(seed, limit: limit + 6),
+    ]);
+
+    final scenePeerBuckets = (futures[0] as List<List<Track>>)
+        .map((l) => List<Track>.of(l)..shuffle(_rng))
         .toList();
+    final freshScenePool = List<Track>.of(futures[1] as List<Track>)..shuffle(_rng);
+    final deezerPool = List<Track>.of(futures[2] as List<Track>)..shuffle(_rng);
+    final tastePools = (futures[3] as List<List<Track>>)
+        .map((l) => List<Track>.of(l)..shuffle(_rng))
+        .toList();
+    final resolverPool = List<Track>.of(futures[4] as List<Track>)..shuffle(_rng);
 
     final seenIds = <String>{...excludeIds, seed.id};
     final seenTitles = <String>{...excludedBaseTitles};
     final artistCounts = <String, int>{};
     final out = <Track>[];
 
-    bool tryAdd(Track track, {int maxPerArtist = 2, bool allowSkipped = false}) {
+    bool tryAdd(Track track, {int maxPerArtist = 2, bool requireScene = false}) {
       if (track.id.isEmpty || seenIds.contains(track.id)) return false;
       if (excludeCanonicalKeys.contains(track.canonicalKey)) return false;
-      if (!allowSkipped && isSkippedArtist(track.artist)) return false;
+      if (isSkippedArtist(track.artist)) return false;
+      if (isJunkSuggestion(track, seed: seed)) return false;
       if (isSameOrExcludedTitle(track.title, seenTitles)) return false;
+      if (requireScene && scene != null) {
+        final lower = '${track.artist} ${track.title}'.toLowerCase();
+        if (!scene.artists.any((a) => lower.contains(a.toLowerCase()))) {
+          return false;
+        }
+      }
       final bk = baseTitleKey(track.title);
       if (bk.isEmpty) return false;
       final primary = extractArtistNames(track.artist).isNotEmpty
@@ -278,28 +599,46 @@ class RecommendationsService {
       return true;
     }
 
-    // Round-robin interleave: Deezer vibe peers -> user taste picks -> resolver picks
-    for (var i = 0; i < 8 && out.length < limit; i++) {
-      if (i < peerPool.length) tryAdd(peerPool[i], maxPerArtist: 2);
+    // Round-robin interleave: fresh scene peers -> same-scene taste -> fresh scene hits -> Deezer peers
+    for (var i = 0; i < 6 && out.length < limit; i++) {
+      for (final bucket in scenePeerBuckets) {
+        if (i < bucket.length && out.length < limit) {
+          tryAdd(bucket[i], maxPerArtist: 2);
+        }
+      }
       for (final pool in tastePools) {
         if (i < pool.length && out.length < limit) {
           tryAdd(pool[i], maxPerArtist: 2);
         }
       }
-      if (i < resolverPool.length && out.length < limit) {
-        tryAdd(resolverPool[i], maxPerArtist: 2);
+      if (i < freshScenePool.length && out.length < limit) {
+        tryAdd(freshScenePool[i], maxPerArtist: 2);
+      }
+      if (scene == null && i < deezerPool.length && out.length < limit) {
+        tryAdd(deezerPool[i], maxPerArtist: 2);
       }
     }
 
+    // Fill from remaining scene/peer pools (preferring scene-matched Deezer items first)
+    for (final t in [
+      ...scenePeerBuckets.expand((e) => e),
+      ...freshScenePool,
+      ...tastePools.expand((e) => e),
+      ...deezerPool,
+    ]) {
+      if (out.length >= limit) break;
+      tryAdd(t, maxPerArtist: 2, requireScene: scene != null);
+    }
+
+    // Relax scene requirement only if we still need tracks
     if (out.length < limit) {
-      for (final t in [...peerPool, ...tastePools.expand((e) => e), ...resolverPool]) {
+      for (final t in [...deezerPool, ...resolverPool]) {
         if (out.length >= limit) break;
         tryAdd(t, maxPerArtist: 2);
       }
     }
 
-    // 2nd-hop expansion: pick a fresh peer track and expand its related artists
-    // so long listening sessions NEVER hit a dead end!
+    // 2nd-hop expansion: pick a fresh peer track and expand if still short
     if (out.length < limit && out.isNotEmpty) {
       try {
         final hopSeed = out[_rng.nextInt(out.length)];
@@ -315,7 +654,7 @@ class RecommendationsService {
       } catch (_) {}
     }
 
-    // Endless safety net: top up from trending charts when a niche artist pool runs dry
+    // Endless safety net: top up from trending charts only when everything else dries up
     if (out.length < limit) {
       try {
         final charts = await _metadata.getTrendingCharts(limit: 30);
@@ -337,21 +676,37 @@ class RecommendationsService {
       return _metadata.getTrendingCharts(limit: limit);
     }
 
-    final topArtists = await _getTasteArtists(limit: 3);
+    final seed = recent.first;
+    final scene = _detectScene(seed.artist, seed.title);
+    final topArtists = await _getTasteArtists(limit: 3, sceneFilter: scene);
     final picks = <Track>[];
     final seenTitles = recent.map((t) => baseTitleKey(t.title)).toSet();
 
-    final futures = <Future<List<Track>>>[
-      _metadata.getDeezerRelatedTracks(recent.first, limit: limit),
-      if (topArtists.isNotEmpty)
-        _metadata.searchTracks(topArtists.first, limit: 8),
-    ];
+    final peerPick = scene != null
+        ? (List<String>.of(scene.artists)
+              ..removeWhere(
+                (a) => extractArtistNames(seed.artist)
+                    .any((s) => s.toLowerCase() == a.toLowerCase()),
+              )
+              ..shuffle(_rng))
+            .take(2)
+            .toList()
+        : const <String>[];
 
-    final lists = await Future.wait(futures);
-    for (final list in lists) {
+    final futures = await Future.wait<List<Track>>([
+      for (final p in peerPick) _metadata.searchTracks('$p latest', limit: 6),
+      if (topArtists.isNotEmpty)
+        _metadata.searchTracks('${topArtists.first} latest', limit: 8),
+      _metadata.getDeezerRelatedTracks(seed, limit: limit),
+    ]);
+
+    for (final list in futures) {
       for (final track in list) {
+        if (isJunkSuggestion(track, seed: seed) || isSkippedArtist(track.artist)) {
+          continue;
+        }
         final bk = baseTitleKey(track.title);
-        if (bk.isNotEmpty && seenTitles.add(bk) && !isSkippedArtist(track.artist)) {
+        if (bk.isNotEmpty && seenTitles.add(bk)) {
           picks.add(track);
         }
       }
@@ -360,6 +715,7 @@ class RecommendationsService {
     if (picks.length < 6) {
       final charts = await _metadata.getTrendingCharts(limit: limit);
       for (final track in charts) {
+        if (isJunkSuggestion(track)) continue;
         final bk = baseTitleKey(track.title);
         if (bk.isNotEmpty && seenTitles.add(bk)) picks.add(track);
       }

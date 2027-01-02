@@ -452,8 +452,17 @@ class MetadataService {
     try {
       String? artistId = seed.artistId;
       if (artistId == null || artistId.isEmpty) {
-        final artists = await _searchDeezerArtists(seed.artist, limit: 1);
-        if (artists.isNotEmpty) artistId = artists.first.id;
+        final primary = seed.artist
+            .split(RegExp(r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bx\b|\band\b)\s*',
+                caseSensitive: false))
+            .map((s) => s.trim())
+            .firstWhere((s) => s.length >= 2, orElse: () => seed.artist.trim());
+        final artists = await _searchDeezerArtists(primary, limit: 3);
+        if (artists.isNotEmpty) {
+          final pLower = primary.toLowerCase();
+          final exact = artists.where((a) => a.name.toLowerCase() == pLower);
+          artistId = (exact.isNotEmpty ? exact.first : artists.first).id;
+        }
       }
       if (artistId == null || artistId.isEmpty) return const [];
 

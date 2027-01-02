@@ -1,27 +1,24 @@
 # Zylo Music Player
 
 [![Author](https://img.shields.io/badge/Author-ayushtarani-fa2d48?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Ayush242007)
-[![Version](https://img.shields.io/badge/Version-v2.1.0%2B21-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v2.0.1%2B21-1c1c1e?style=for-the-badge)](https://github.com/Ayush242007/zylo-music/releases/latest)
 [![Platform](https://img.shields.io/badge/Android%20%7C%20iOS%20%7C%20macOS-7.0%2B%20%7C%2015%2B-3ddc84?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Ayush242007/zylo-music/releases/latest)
-[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v2.1.0-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
+[![Web PWA](https://img.shields.io/badge/iOS%20%2F%20Web%20PWA-v2.0.1-000000?style=for-the-badge&logo=safari&logoColor=white)](https://zylo-music.cloud.run)
 
-> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v2.1.0+21`), iOS IPA & macOS DMG (built automatically via GitHub Actions macOS), and iPhone Safari Web PWA (`web_app/`, `v2.1.0`).
+> **Author:** **ayushtarani** ([@Ayush242007](https://github.com/Ayush242007)) — Personal-use, Apple Music–inspired Flutter music streaming app for Android (`v2.0.1+21`), iOS IPA & macOS DMG (built automatically via GitHub Actions macOS), and iPhone Safari Web PWA (`web_app/`, `v2.0.1`).
 
 ## Download & Auto-Update
 
 - **Latest Release (Android APK, iOS IPA & macOS DMG):** **[GitHub Releases](https://github.com/Ayush242007/zylo-music/releases/latest)** *(iOS `.ipa` can be sideloaded via AltStore / SideStore / Sideloadly; macOS `.dmg` is ad-hoc signed)*
 - **iPhone Safari / Web PWA:** **[https://zylo-music.cloud.run](https://zylo-music.cloud.run)** *(Tap Share → Add to Home Screen)*
-- **In-App Updates:** Zylo checks GitHub Releases automatically on launch (and via **Settings → App Updates → Check for Updates**). Whenever a newer release APK is published on GitHub, users see an **Update Available** sheet right inside the app, download with live progress, and install **in-place** without losing playlists, likes, or listening taste!
+- **In-App Updates:** Zylo checks GitHub Releases automatically on launch (and via **Settings → App Updates → Check for Updates**). Android installs APK updates in-place; iPhone & MacBook check for newer `.ipa` / `.dmg` releases and open direct download links.
 
-## What's New in v2.1.0+21 (All Platforms & Web v2.1.0)
+## What's New in v2.0.1+21 (Stable Unified Release — Web v2.0.1)
 
-- **Native Android Home Screen Widgets (2 Styles):**
-  - **Zylo Mini Bar (`4×1`):** Frosted dark pill with rounded cover art, song title, artist, and instant Prev / Play-Pause / Next controls right from the Home Screen.
-  - **Zylo Now Playing (`4×2`):** Rich crimson-tinted frosted card with live cover art, `"PLAYING / PAUSED"` dot, progress bar, and full transport controls.
-- **Native iPhone (iOS) WidgetKit Widgets (3 Sizes):**
-  - **Small, Medium & Lock Screen (`accessoryRectangular` / `accessoryCircular`):** Built as a dedicated `ZyloWidgetExtension` target (`ios/ZyloWidget/`) with App Group live metadata/artwork sync and `zylo://widget?action=...` quick controls.
-- **Unified v2.1.0 Release:** Android APK (`v2.1.0+21`), iOS IPA, macOS DMG, and iPhone Safari Web PWA are all bumped together to **v2.1.0**.
-- **Previous Highlights:** Elastic stretch-slide-snap tab pill & Search zoom-tilt pop burst, 3-stage 3D Apple Music artwork card-flip, full-bleed feathered landscape mode, exact original song matching, live India trending charts, and dual-deck AutoMix.
+- **Smart Scene-Aware Suggestions & Fresh Hits:** Playing AP Dhillon now queues fresh modern Punjabi hits (Karan Aujla, Shubh, Talwiinder, Diljit, Cheema Y, Arjan Dhillon, Prem Dhillon, Gurinder Gill, etc.) instead of random unrelated tracks. Added strict junk filtering (blocks mashups, jukeboxes, slowed/reverb, 8D, lofi, remixes, ringtones, covers, bhajans, karaoke), primary-artist lookup fixes, and 2024–2026 recency ranking across both app & Web.
+- **Native Android Home Screen Widgets (2 Styles):** **Zylo Mini Bar (`4×1`)** and **Zylo Now Playing (`4×2`)** with cover art, progress bar, and instant background Prev / Play-Pause / Next controls.
+- **Native iPhone (iOS) WidgetKit Widgets (3 Sizes):** **Small, Medium & Lock Screen** via `ZyloWidgetExtension` (`ios/ZyloWidget/`) with App Group artwork sync and `zylo://widget?action=...` quick controls.
+- **iOS & macOS Update Checker + Honest Equalizer Notice:** **Check for Updates** now checks GitHub Releases on iPhone (`.ipa`) and Mac (`.dmg`), and Equalizer explains Apple `AVPlayer`'s HTTPS streaming limitation clearly with System / AirPods EQ tips.
 
 ## Features
 
@@ -37,17 +34,17 @@
 
 ## Publishing a Future In-App Update
 
-1. Bump `version` in `pubspec.yaml` (e.g., `2.1.0+21`) and `AppConstants.appVersion` (`2.1.0`).
+1. Bump `version` in `pubspec.yaml` (e.g., `2.0.1+21`) and `AppConstants.appVersion` (`2.0.1`).
 2. Build the release APK:
    ```bash
    flutter build apk --release
    ```
-3. Push your changes and create a GitHub Release tagged `v2.1.0` with `Zylo-v2.1.0-ayushtarani.apk` attached:
+3. Push your changes and create a GitHub Release tagged `v2.0.1` with `Zylo-v2.0.1-ayushtarani.apk` attached:
    ```bash
-   gh release create v2.1.0 build/app/outputs/flutter-apk/app-release.apk#Zylo-v2.1.0-ayushtarani.apk \
-     --title "Zylo v2.1.0" --notes "What's new in this update..."
+   gh release create v2.0.1 build/app/outputs/flutter-apk/app-release.apk#Zylo-v2.0.1-ayushtarani.apk \
+     --title "Zylo v2.0.1" --notes "What's new in this update..."
    ```
-4. Every installed Zylo app (`v1.1.0+`) will automatically detect `v2.1.0` and prompt users to update directly inside the app!
+4. Every installed Zylo app (`v1.1.0+`) will automatically detect `v2.0.1` and prompt users to update directly inside the app!
 
 ## Build From Source
 

@@ -9,7 +9,7 @@ repo_root = File.expand_path('..', __dir__)
 pubspec_path = File.join(repo_root, 'pubspec.yaml')
 project_path = File.join(repo_root, 'ios', 'Runner.xcodeproj')
 
-version_line = File.readlines(pubspec_path).find { |l| l.start_with?('version:') } || 'version: 2.1.0+21'
+version_line = File.readlines(pubspec_path).find { |l| l.start_with?('version:') } || 'version: 2.0.1+21'
 raw_ver = version_line.sub(/^version:\s*/, '').strip
 marketing_version, build_number = raw_ver.split('+', 2)
 build_number ||= '1'
