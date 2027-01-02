@@ -743,8 +743,13 @@
       try { activeArtAnim.cancel(); } catch {}
       activeArtAnim = null;
     }
+    // Always clear any lingering forward-filled animation so artwork can NEVER stay shrunk!
+    if (typeof npArt.getAnimations === 'function') {
+      try { npArt.getAnimations().forEach((a) => a.cancel()); } catch {}
+    }
     npArt.style.transform = '';
     npArt.style.boxShadow = '';
+    npArt.style.opacity = '';
 
     const isSame = track.id === lastDisplayedTrackId && newArt === lastDisplayedArtSrc;
     lastDisplayedTrackId = track.id;
@@ -758,15 +763,51 @@
       return;
     }
 
+    const isLand = window.matchMedia && window.matchMedia('(orientation: landscape) and (min-width: 560px), (min-width: 900px)').matches;
+    npText?.classList.add('is-switching');
+
+    // LANDSCAPE: Keep the full-bleed poster strictly edge-to-edge (NEVER shrink below 1.0!)
+    // Use a silky GPU opacity + gentle inward settle (1.05 -> 1.0) so no hard edges ever appear.
+    if (isLand) {
+      const landOut = npArt.animate(
+        [
+          { opacity: 1, transform: 'translateZ(0) scale(1)' },
+          { opacity: 0.35, transform: 'translateZ(0) scale(1.03)' },
+        ],
+        { duration: 150, easing: 'ease-in', fill: 'none' },
+      );
+      activeArtAnim = landOut;
+      landOut.onfinish = () => {
+        if (gen !== artFlipGen) return;
+        swapImgWhenReady(npArt, newArt, gen);
+        $('npTitle').textContent = track.title;
+        $('npArtist').textContent = track.artist;
+        npText?.classList.remove('is-switching');
+        const landIn = npArt.animate(
+          [
+            { opacity: 0.35, transform: 'translateZ(0) scale(1.05)' },
+            { opacity: 1, transform: 'translateZ(0) scale(1)' },
+          ],
+          { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'none' },
+        );
+        activeArtAnim = landIn;
+        landIn.onfinish = () => {
+          if (gen === artFlipGen) {
+            activeArtAnim = null;
+            npArt.style.transform = '';
+            npArt.style.opacity = '';
+          }
+        };
+      };
+      return;
+    }
+
+    // PORTRAIT: Full 3-stage Apple Music 3D card-flip (always ends at clean scale(1.0)!)
     const dir = direction < 0 ? -1 : 1;
     const outAngle = 90 * dir;
     const inAngle = -90 * dir;
-    const isLand = window.matchMedia && window.matchMedia('(orientation: landscape) and (min-width: 560px), (min-width: 900px)').matches;
-    const restingShadow = isLand ? 'none' : '0 26px 56px rgba(0, 0, 0, 0.52)';
-    const shrunkShadow = isLand ? 'none' : '0 10px 24px rgba(0, 0, 0, 0.28)';
-
-    // Subtle synced cross-fade/slide on song title & artist
-    npText?.classList.add('is-switching');
+    const restingShadow = '0 26px 56px rgba(0, 0, 0, 0.52)';
+    const shrunkShadow = '0 10px 24px rgba(0, 0, 0, 0.28)';
 
     // Stage 1 (0–150ms): Shrink anticipation 1.0 -> 0.85
     const a1 = npArt.animate(
@@ -774,7 +815,7 @@
         { transform: 'scale(1) rotateY(0deg)', boxShadow: restingShadow },
         { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
       ],
-      { duration: 150, easing: 'ease-in-out', fill: 'forwards' },
+      { duration: 150, easing: 'ease-in-out', fill: 'none' },
     );
     activeArtAnim = a1;
 
@@ -786,7 +827,7 @@
           { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
           { transform: `scale(0.85) rotateY(${outAngle}deg)`, boxShadow: shrunkShadow },
         ],
-        { duration: 180, easing: 'ease-in', fill: 'forwards' },
+        { duration: 180, easing: 'ease-in', fill: 'none' },
       );
       activeArtAnim = a2;
 
@@ -804,7 +845,7 @@
             { transform: `scale(0.85) rotateY(${inAngle}deg)`, boxShadow: shrunkShadow },
             { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
           ],
-          { duration: 200, easing: 'ease-out', fill: 'forwards' },
+          { duration: 200, easing: 'ease-out', fill: 'none' },
         );
         activeArtAnim = a3;
 
@@ -820,7 +861,11 @@
           );
           activeArtAnim = a4;
           a4.onfinish = () => {
-            if (gen === artFlipGen) activeArtAnim = null;
+            if (gen === artFlipGen) {
+              activeArtAnim = null;
+              npArt.style.transform = '';
+              npArt.style.boxShadow = '';
+            }
           };
         };
       };

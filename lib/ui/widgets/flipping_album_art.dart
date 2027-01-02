@@ -153,6 +153,24 @@ class _FlippingAlbumArtState extends State<FlippingAlbumArt>
         double shadowFactor = 1.0;
 
         if (_controller.isAnimating || t > 0) {
+          if (widget.fullBleed) {
+            // Keep full-bleed landscape poster strictly edge-to-edge (no hard shrunk edges!).
+            final opacity = t < _tMidpoint
+                ? 1.0 - (0.55 * Curves.easeIn.transform(t / _tMidpoint))
+                : 0.45 + (0.55 * Curves.easeOut.transform((t - _tMidpoint) / (1.0 - _tMidpoint)));
+            scale = t < _tMidpoint
+                ? 1.0 + (0.03 * Curves.easeIn.transform(t / _tMidpoint))
+                : 1.05 - (0.05 * Curves.easeOutCubic.transform((t - _tMidpoint) / (1.0 - _tMidpoint)));
+            return ClipRect(
+              child: Opacity(
+                opacity: opacity.clamp(0.0, 1.0),
+                child: Transform.scale(
+                  scale: scale,
+                  child: _buildImage(),
+                ),
+              ),
+            );
+          }
           if (t < _tShrinkEnd) {
             final p = Curves.easeInOut.transform(t / _tShrinkEnd);
             scale = 1.0 - (0.15 * p);

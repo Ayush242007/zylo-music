@@ -703,7 +703,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
-        final artWidth = w * 0.56;
+        final artWidth = w * 0.48;
 
         return Stack(
           fit: StackFit.expand,
@@ -722,10 +722,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   colors: [
                     Colors.white,
                     Colors.white,
-                    Color(0xB8FFFFFF),
+                    Color(0x88FFFFFF),
                     Colors.transparent,
                   ],
-                  stops: [0.0, 0.58, 0.80, 1.0],
+                  stops: [0.0, 0.54, 0.80, 1.0],
                 ).createShader(rect),
                 child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 280),
@@ -753,20 +753,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       end: Alignment.centerRight,
                       colors: [
                         Colors.black.withValues(alpha: 0.0),
-                        Colors.black.withValues(alpha: 0.06),
-                        Colors.black.withValues(alpha: 0.24),
-                        Colors.black.withValues(alpha: 0.34),
+                        Colors.black.withValues(alpha: 0.05),
+                        Colors.black.withValues(alpha: 0.28),
+                        Colors.black.withValues(alpha: 0.44),
                       ],
-                      stops: const [0.0, 0.36, 0.62, 1.0],
+                      stops: const [0.0, 0.34, 0.52, 1.0],
                     ),
                   ),
                 ),
               ),
             ),
 
-            // Right-side controls column (or synced lyrics when toggled).
+            // Right-side controls column — strictly right of the feathered poster.
             Positioned(
-              left: w * 0.46,
+              left: w * 0.48,
               right: rightPad,
               top: topPad + 16,
               bottom: bottomPad + 6,

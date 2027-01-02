@@ -2155,34 +2155,35 @@ body.queue-dragging {
 
   /* Full-width top bar with evenly spread controls & dead-center grabber */
   .now-playing .np-top {
-    position: absolute;
+    position: absolute !important;
     top: max(6px, var(--safe-top));
     left: max(18px, var(--safe-left));
     right: max(18px, var(--safe-right));
-    width: auto;
-    display: flex;
+    width: auto !important;
+    display: flex !important;
     align-items: center;
-    justify-content: space-between;
+    justify-content: space-between !important;
     z-index: 8;
-    margin: 0;
+    margin: 0 !important;
     pointer-events: none;
   }
   .now-playing .np-top button {
     pointer-events: auto;
+    flex-shrink: 0;
   }
 
-  /* Left side: Full-bleed edge-to-edge album artwork feathered into right ambient mesh */
+  /* Left side: Full-bleed edge-to-edge album artwork feathered smoothly BEFORE controls */
   .now-playing .np-art-view {
     position: absolute;
     inset: 0 auto 0 0;
-    width: 54%;
+    width: 48%;
     height: 100%;
     padding: 0;
     z-index: 0;
     display: block !important;
     overflow: hidden;
-    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 58%, rgba(0, 0, 0, 0.72) 80%, transparent 100%);
-    mask-image: linear-gradient(to right, #000 0%, #000 58%, rgba(0, 0, 0, 0.72) 80%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 54%, rgba(0, 0, 0, 0.45) 80%, transparent 100%);
     transition: opacity 0.28s ease;
   }
   .now-playing .np-art-view.hidden {
@@ -2192,17 +2193,19 @@ body.queue-dragging {
   .now-playing .np-art-stage {
     width: 100%;
     height: 100%;
+    overflow: hidden;
     perspective: 1200px;
   }
   .now-playing .np-art {
-    width: 100%;
-    height: 100%;
-    max-width: none;
-    max-height: none;
-    border-radius: 0;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0 !important;
     object-fit: cover;
     object-position: center;
-    box-shadow: none;
+    box-shadow: none !important;
+    transform: translateZ(0) scale(1);
   }
   .now-playing .np-art.paused {
     transform: translateZ(0) scale(1);
@@ -2218,13 +2221,13 @@ body.queue-dragging {
     background: linear-gradient(
       to right,
       rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.06) 36%,
-      rgba(0, 0, 0, 0.26) 62%,
-      rgba(0, 0, 0, 0.42) 100%
+      rgba(0, 0, 0, 0.05) 34%,
+      rgba(0, 0, 0, 0.30) 52%,
+      rgba(0, 0, 0, 0.46) 100%
     );
   }
 
-  /* Right column shared placement */
+  /* Right column shared placement — strictly RIGHT of the feathered poster */
   .now-playing .np-info,
   .now-playing .np-status,
   .now-playing .np-scrubber,
@@ -2236,12 +2239,13 @@ body.queue-dragging {
     position: relative;
     z-index: 3;
     grid-column: 2;
-    width: min(100%, 490px);
+    width: min(100%, 460px);
+    box-sizing: border-box;
     justify-self: center;
     margin-left: 0;
     margin-right: 0;
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: clamp(20px, 3vw, 32px);
+    padding-right: clamp(10px, 1.8vw, 20px);
   }
 
   /* Row 1: Song Title + Artist (glides smoothly UP when Queue/Lyrics opens!) */
