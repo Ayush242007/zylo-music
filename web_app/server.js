@@ -503,7 +503,7 @@ async function resolveSoundCloud({ title, artist, album, duration }) {
       return { track: t, score: s.score + fullBonus, artistMatched: s.artistMatched, durSec };
     }).sort((a, b) => b.score - a.score);
 
-    for (const cand of ranked.slice(0, 5)) {
+    for (const cand of ranked.slice(0, 8)) {
       if (cand.durSec < 50) continue;
       if (knownArtist && !cand.artistMatched) continue;
       if (cand.score < 60) continue;
@@ -774,7 +774,7 @@ async function resolveYouTubeEmbed({ title, artist, album, duration }) {
 // ---------------------------------------------------------------------------
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'Zylo Web', version: '1.0.33', author: 'ayushtarani' });
+  res.json({ ok: true, app: 'Zylo Web', version: '1.0.34', author: 'ayushtarani' });
 });
 
 const JUNK_HOME_TERMS = [
@@ -886,6 +886,53 @@ async function fetchItunesUsRss(limit = 25) {
   }
 }
 
+async function fetchItunesInRss(limit = 25) {
+  try {
+    const json = await fetchJson(`https://itunes.apple.com/in/rss/topsongs/limit=${limit}/json`, {}, 6000);
+    return (json?.feed?.entry || []).map((e) => {
+      const images = e['im:image'] || [];
+      const bestImg = images.length ? String(images[images.length - 1]?.label || '').replace(/\d+x\d+bb/, '600x600bb') : '';
+      return {
+        id: `it_${e.id?.attributes?.['im:id'] || Math.random()}`,
+        title: String(e['im:name']?.label || '').trim(),
+        artist: String(e['im:artist']?.label || 'Unknown Artist').trim(),
+        album: String(e['im:collection']?.['im:name']?.label || '').trim(),
+        artworkUrl: bestImg,
+        duration: 0,
+        source: 'itunes',
+      };
+    }).filter((t) => t.title && t.artworkUrl);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchSaavnChart(listId, limit = 25) {
+  try {
+    const url = `${SAAVN_DIRECT_API}?__call=playlist.getDetails&listid=${encodeURIComponent(listId)}&_format=json&_marker=0&api_version=4`;
+    const json = await fetchJson(url, {}, 6000);
+    const list = Array.isArray(json?.list) ? json.list : [];
+    return list.slice(0, limit).map((item) => {
+      const primary = item?.more_info?.artistMap?.primary_artists;
+      const artistStr = Array.isArray(primary) && primary.length
+        ? primary.map((a) => unescapeHtml(a?.name || '')).filter(Boolean).join(', ')
+        : unescapeHtml(item?.subtitle || '');
+      const img = String(item?.image || '').replace('150x150', '500x500').replace('50x50', '500x500');
+      return {
+        id: `sv_${item.id}`,
+        title: unescapeHtml(item.title || item.song || '').trim(),
+        artist: artistStr || 'Unknown Artist',
+        album: unescapeHtml(item?.more_info?.album || ''),
+        artworkUrl: img,
+        duration: Number(item?.more_info?.duration || item?.duration) || 0,
+        source: 'saavn',
+      };
+    }).filter((t) => t.id !== 'sv_undefined' && t.title && t.artworkUrl);
+  } catch {
+    return [];
+  }
+}
+
 async function fetchArtistShelf(artistQueries, perArtist = 6, shelfLimit = 12) {
   const results = await Promise.all(
     artistQueries.map(async (q) => {
@@ -921,11 +968,24 @@ app.get('/api/search', async (req, res) => {
 });
 
 app.get('/api/trending', async (req, res) => {
-  const key = 'trending:in:v2';
+  const key = 'trending:in:v3';
   const cached = cacheGet(key);
   if (cached) return res.json(cached);
 
-  const [bollywood, punjabi, dzGlobal, usRss, indie] = await Promise.all([
+  // Live real-time charts FIRST + existing curated artist shelves as seamless backup/mix
+  const [
+    saavnTrending,
+    saavnSuperhits,
+    inRss,
+    bollywoodArtists,
+    punjabi,
+    dzGlobal,
+    usRss,
+    indie,
+  ] = await Promise.all([
+    fetchSaavnChart('110858205', 25),   // Trending Today
+    fetchSaavnChart('1134543272', 25),  // Hindi: India Superhits Top 50
+    fetchItunesInRss(25),               // Apple Music India Top Songs
     fetchArtistShelf(['Arijit Singh', 'Pritam', 'Sachin-Jigar', 'Shreya Ghoshal', 'Vishal-Shekhar', 'Anirudh Ravichander'], 6, 12),
     fetchArtistShelf(['Diljit Dosanjh', 'Karan Aujla', 'AP Dhillon', 'Shubh', 'Talwiinder', 'Harrdy Sandhu'], 6, 12),
     fetchDeezerChart(45),
@@ -933,7 +993,12 @@ app.get('/api/trending', async (req, res) => {
     fetchArtistShelf(['Anuv Jain', 'Prateek Kuhad', 'Bayaan', 'The Local Train', 'Aditya Rikhari', 'Ritviz'], 6, 12),
   ]);
 
-  const globalShelf = curateHomeShelf([...dzGlobal, ...usRss], 12, 1);
+  const bollywood = curateHomeShelf(
+    [...saavnSuperhits, ...saavnTrending, ...bollywoodArtists],
+    16,
+    2,
+  );
+  const globalShelf = curateHomeShelf([...inRss, ...dzGlobal, ...usRss], 14, 1);
 
   const payload = {
     bollywood,
@@ -942,7 +1007,7 @@ app.get('/api/trending', async (req, res) => {
     indie,
   };
   if (bollywood.length || globalShelf.length) {
-    cacheSet(key, payload, 30 * 60 * 1000);
+    cacheSet(key, payload, 20 * 60 * 1000);
   }
   res.json(payload);
 });

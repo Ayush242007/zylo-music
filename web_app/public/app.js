@@ -683,16 +683,173 @@
     return enriched;
   }
 
-  function syncTrackChrome(track, { deferHeavy = false } = {}) {
+  const artworkImgCache = new Map();
+  let artFlipGen = 0;
+  let activeArtAnim = null;
+  let lastTrackDirection = 1;
+  let lastDisplayedArtSrc = '';
+  let lastDisplayedTrackId = '';
+
+  function preloadImageUrl(url) {
+    if (!url || artworkImgCache.has(url)) return;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    img.onload = () => artworkImgCache.set(url, true);
+    img.src = url;
+  }
+
+  function preloadAdjacentArtwork() {
+    if (!queue.length) return;
+    const nextIdx = currentIndex + 1 < queue.length ? currentIndex + 1 : -1;
+    const prevIdx = currentIndex - 1 >= 0 ? currentIndex - 1 : -1;
+    if (nextIdx >= 0) preloadImageUrl(artSrc(queue[nextIdx]));
+    if (prevIdx >= 0) preloadImageUrl(artSrc(queue[prevIdx]));
+    if (currentIndex + 2 < queue.length) preloadImageUrl(artSrc(queue[currentIndex + 2]));
+  }
+
+  function swapImgWhenReady(imgEl, nextSrc, gen, onSwapped) {
+    if (!nextSrc || isPlaceholderArt(nextSrc)) {
+      if (onSwapped) onSwapped();
+      return;
+    }
+    if (artworkImgCache.get(nextSrc)) {
+      imgEl.src = nextSrc;
+      lastDisplayedArtSrc = nextSrc;
+      if (onSwapped) onSwapped();
+      return;
+    }
+    // Keep showing previous artwork — NEVER flash grey music-note placeholder!
+    const loader = new Image();
+    loader.referrerPolicy = 'no-referrer';
+    loader.decoding = 'async';
+    loader.onload = () => {
+      artworkImgCache.set(nextSrc, true);
+      if (gen !== artFlipGen) return;
+      imgEl.src = nextSrc;
+      lastDisplayedArtSrc = nextSrc;
+      if (onSwapped) onSwapped();
+    };
+    loader.src = nextSrc;
+  }
+
+  function animateArtworkFlip(track, newArt, direction = 1) {
+    const npArt = $('npArt');
+    const npText = document.querySelector('#nowPlayingSheet .np-text');
+    if (!npArt) return;
+
+    const gen = ++artFlipGen;
+    if (activeArtAnim) {
+      try { activeArtAnim.cancel(); } catch {}
+      activeArtAnim = null;
+    }
+    npArt.style.transform = '';
+    npArt.style.boxShadow = '';
+
+    const isSame = track.id === lastDisplayedTrackId && newArt === lastDisplayedArtSrc;
+    lastDisplayedTrackId = track.id;
+
+    // Respect iOS Reduce Motion or hidden/initial load
+    if (isSame || prefersReducedMotion() || document.visibilityState === 'hidden' || npSheet.classList.contains('hidden') || !lastDisplayedArtSrc) {
+      swapImgWhenReady(npArt, newArt, gen);
+      $('npTitle').textContent = track.title;
+      $('npArtist').textContent = track.artist;
+      npText?.classList.remove('is-switching');
+      return;
+    }
+
+    const dir = direction < 0 ? -1 : 1;
+    const outAngle = 90 * dir;
+    const inAngle = -90 * dir;
+    const isLand = window.matchMedia && window.matchMedia('(orientation: landscape) and (min-width: 560px), (min-width: 900px)').matches;
+    const restingShadow = isLand ? 'none' : '0 26px 56px rgba(0, 0, 0, 0.52)';
+    const shrunkShadow = isLand ? 'none' : '0 10px 24px rgba(0, 0, 0, 0.28)';
+
+    // Subtle synced cross-fade/slide on song title & artist
+    npText?.classList.add('is-switching');
+
+    // Stage 1 (0–150ms): Shrink anticipation 1.0 -> 0.85
+    const a1 = npArt.animate(
+      [
+        { transform: 'scale(1) rotateY(0deg)', boxShadow: restingShadow },
+        { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
+      ],
+      { duration: 150, easing: 'ease-in-out', fill: 'forwards' },
+    );
+    activeArtAnim = a1;
+
+    a1.onfinish = () => {
+      if (gen !== artFlipGen) return;
+      // Stage 2a (150–330ms): 3D rotate 0 -> +-90deg (edge-on)
+      const a2 = npArt.animate(
+        [
+          { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
+          { transform: `scale(0.85) rotateY(${outAngle}deg)`, boxShadow: shrunkShadow },
+        ],
+        { duration: 180, easing: 'ease-in', fill: 'forwards' },
+      );
+      activeArtAnim = a2;
+
+      a2.onfinish = () => {
+        if (gen !== artFlipGen) return;
+        // Exact edge-on midpoint: swap cover (only if loaded, else retain old cover!) + text
+        swapImgWhenReady(npArt, newArt, gen);
+        $('npTitle').textContent = track.title;
+        $('npArtist').textContent = track.artist;
+        npText?.classList.remove('is-switching');
+
+        // Stage 2b (330–530ms): Rotate -+90deg -> 0deg (single continuous direction, never mirrored)
+        const a3 = npArt.animate(
+          [
+            { transform: `scale(0.85) rotateY(${inAngle}deg)`, boxShadow: shrunkShadow },
+            { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
+          ],
+          { duration: 200, easing: 'ease-out', fill: 'forwards' },
+        );
+        activeArtAnim = a3;
+
+        a3.onfinish = () => {
+          if (gen !== artFlipGen) return;
+          // Stage 3 (530–750ms): Gentle spring settle 0.85 -> 1.0
+          const a4 = npArt.animate(
+            [
+              { transform: 'scale(0.85) rotateY(0deg)', boxShadow: shrunkShadow },
+              { transform: 'scale(1) rotateY(0deg)', boxShadow: restingShadow },
+            ],
+            { duration: 220, easing: 'cubic-bezier(0.34, 1.32, 0.64, 1)', fill: 'none' },
+          );
+          activeArtAnim = a4;
+          a4.onfinish = () => {
+            if (gen === artFlipGen) activeArtAnim = null;
+          };
+        };
+      };
+    };
+  }
+
+  function syncTrackChrome(track, { deferHeavy = false, direction = null } = {}) {
     if (!track) return;
     const art = artSrc(track);
+    const dir = direction != null ? direction : lastTrackDirection;
     $('miniPlayer').classList.remove('hidden');
-    $('miniArt').src = art;
+    if (art && !isPlaceholderArt(art)) {
+      if (artworkImgCache.get(art)) {
+        $('miniArt').src = art;
+      } else {
+        const ml = new Image();
+        ml.referrerPolicy = 'no-referrer';
+        ml.onload = () => {
+          artworkImgCache.set(art, true);
+          if (queue[currentIndex]?.id === track.id) $('miniArt').src = art;
+        };
+        ml.src = art;
+      }
+    }
     $('miniTitle').textContent = track.title;
     $('miniArtist').textContent = track.artist;
-    $('npArt').src = art;
-    $('npTitle').textContent = track.title;
-    $('npArtist').textContent = track.artist;
+
+    animateArtworkFlip(track, art, dir);
+
     setScrubberPercent(0);
     miniProgress.style.transform = 'scaleX(0)';
     $('npCurrentTime').textContent = '0:00';
@@ -706,6 +863,7 @@
     }
     uiDirtyOnResume = false;
     buildFastAmbient(art);
+    preloadAdjacentArtwork();
     if (isPlaceholderArt(track.artworkUrl)) fetchArtworkRepair(track);
     if (npView === 'queue') renderQueue();
     else queueDirty = true;
@@ -1412,6 +1570,7 @@
 
   function nextTrack({ forcePlay = false, fromEnded = false } = {}) {
     if (!queue.length) return;
+    lastTrackDirection = 1;
     cancelAutoMix();
     const prevTrack = queue[currentIndex];
     const prevDur = audio.duration || prevTrack?.duration || 0;
@@ -1455,6 +1614,7 @@
       audio.currentTime = 0;
       return;
     }
+    lastTrackDirection = -1;
     const wasPlaying = !audio.paused && !audio.ended;
     currentIndex = currentIndex > 0 ? currentIndex - 1 : (repeat === 'all' ? queue.length - 1 : 0);
     loadCurrentTrack({ autoplay: wasPlaying });
@@ -3100,14 +3260,33 @@
     });
   });
 
+  let npPanelHideTimer = 0;
   function setNpView(view) {
+    const inner = document.querySelector('#nowPlayingSheet .np-inner');
+    clearTimeout(npPanelHideTimer);
     npView = view;
+    const isPanel = view === 'lyrics' || view === 'queue';
     $('npArtView').classList.toggle('hidden', view !== 'art');
-    $('npLyricsView').classList.toggle('hidden', view !== 'lyrics');
-    $('npQueueView').classList.toggle('hidden', view !== 'queue');
     $('npLyricsToggle').classList.toggle('active', view === 'lyrics');
     $('npQueueToggle').classList.toggle('active', view === 'queue');
-    if (view === 'queue' && queueDirty) renderQueue();
+
+    if (isPanel) {
+      if (view === 'queue' && queueDirty) renderQueue();
+      $('npLyricsView').classList.toggle('hidden', view !== 'lyrics');
+      $('npQueueView').classList.toggle('hidden', view !== 'queue');
+      void inner?.offsetWidth;
+      inner?.classList.add('has-panel');
+      inner?.classList.toggle('is-queue-open', view === 'queue');
+      inner?.classList.toggle('is-lyrics-open', view === 'lyrics');
+    } else {
+      inner?.classList.remove('has-panel', 'is-queue-open', 'is-lyrics-open');
+      npPanelHideTimer = setTimeout(() => {
+        if (npView === 'art') {
+          $('npLyricsView').classList.add('hidden');
+          $('npQueueView').classList.add('hidden');
+        }
+      }, prefersReducedMotion() ? 0 : 290);
+    }
   }
 
   $('miniPlayer').addEventListener('click', (e) => {

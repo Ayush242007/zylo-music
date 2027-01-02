@@ -19,6 +19,7 @@ import '../../state/player_controller.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/album_art.dart';
 import '../widgets/ambient_mesh_background.dart';
+import '../widgets/flipping_album_art.dart';
 import '../widgets/synced_lyrics_view.dart';
 import '../widgets/up_next_sheet.dart';
 
@@ -61,6 +62,30 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _showLyrics = false;
   bool _manualLandscape = false;
   double _dismissDragOffset = 0;
+  int _flipDirection = 1;
+  String? _lastTrackId;
+  int _lastQueueIndex = -1;
+
+  void _syncTrackDirectionAndPreload(BuildContext context, PlayerController player, Track track) {
+    final idx = player.currentIndex;
+    if (track.id != _lastTrackId) {
+      if (_lastQueueIndex >= 0 && idx != _lastQueueIndex) {
+        _flipDirection = idx < _lastQueueIndex ? -1 : 1;
+      }
+      _lastTrackId = track.id;
+      _lastQueueIndex = idx;
+      // Preload adjacent cover art silently so flipping never flashes a placeholder.
+      final q = player.queue;
+      for (final neighbor in [idx + 1, idx - 1, idx + 2]) {
+        if (neighbor >= 0 && neighbor < q.length) {
+          final url = q[neighbor].highResArtworkUrl;
+          if (url.isNotEmpty) {
+            precacheImage(CachedNetworkImageProvider(url), context);
+          }
+        }
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -137,6 +162,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final isLiked = context.select<LibraryController, bool>(
       (l) => l.isLiked(track.id),
     );
+    _syncTrackDirectionAndPreload(context, player, track);
 
     final isIOS = Platform.isIOS || Platform.isMacOS;
     final size = MediaQuery.sizeOf(context);
@@ -297,20 +323,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                   horizontal: 30,
                                   vertical: 18,
                                 ),
-                                child: AnimatedScale(
-                                  scale: isPlaying ? 1.0 : 0.90,
-                                  duration: const Duration(milliseconds: 360),
-                                  curve: Curves.easeOutCubic,
-                                  child: ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 360,
-                                      maxHeight: 360,
-                                    ),
-                                    child: AlbumArt(
-                                      url: track.highResArtworkUrl,
-                                      borderRadius: 18,
-                                      elevation: 18,
-                                    ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 360,
+                                    maxHeight: 360,
+                                  ),
+                                  child: FlippingAlbumArt(
+                                    url: track.highResArtworkUrl,
+                                    trackId: track.id,
+                                    direction: _flipDirection,
+                                    isPlaying: isPlaying,
+                                    borderRadius: 18,
+                                    elevation: 18,
                                   ),
                                 ),
                               ),
@@ -324,33 +348,50 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: -0.5,
-                                  ),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 240),
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, 0.14),
+                                    end: Offset.zero,
+                                  ).animate(CurvedAnimation(
+                                    parent: anim,
+                                    curve: Curves.easeOutCubic,
+                                  )),
+                                  child: child,
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.72),
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w500,
-                                    letterSpacing: -0.3,
+                              ),
+                              child: Column(
+                                key: ValueKey('meta-${track.id}'),
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 22,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.5,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    track.artist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.72),
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w500,
+                                      letterSpacing: -0.3,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           IconButton(
@@ -689,16 +730,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 child: AnimatedOpacity(
                   duration: const Duration(milliseconds: 280),
                   opacity: _showLyrics ? 0.42 : 1.0,
-                  child: track.highResArtworkUrl.isEmpty
-                      ? const ColoredBox(color: Color(0xFF1A1A20))
-                      : CachedNetworkImage(
-                          imageUrl: track.highResArtworkUrl,
-                          fit: BoxFit.cover,
-                          alignment: Alignment.center,
-                          fadeInDuration: const Duration(milliseconds: 220),
-                          errorWidget: (_, _, _) =>
-                              const ColoredBox(color: Color(0xFF1A1A20)),
-                        ),
+                  child: FlippingAlbumArt(
+                    url: track.highResArtworkUrl,
+                    trackId: track.id,
+                    direction: _flipDirection,
+                    isPlaying: isPlaying,
+                    fullBleed: true,
+                    borderRadius: 0,
+                    elevation: 0,
+                  ),
                 ),
               ),
             ),
