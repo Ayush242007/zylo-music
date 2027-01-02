@@ -8,11 +8,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.view.View
 import android.widget.RemoteViews
@@ -23,10 +25,12 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Native Android bridge managing Zylo's Compact (4x1) and Card (4x2) Home Screen
- * AppWidgets with background artwork caching and rounded-corner rendering.
+ * Native Android widget renderer producing Apple Music–style full-bleed
+ * feathered landscape bitmaps matching Zylo's in-app Landscape Now Playing view.
  */
 class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallHandler {
     companion object {
@@ -74,43 +78,172 @@ class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallH
 
         private fun getArtFile(context: Context): File = File(context.filesDir, ART_CACHE_FILE)
 
-        private fun loadRoundedArt(context: Context, cornerPx: Float): Bitmap? {
+        private fun loadRawArt(context: Context): Bitmap? {
             val file = getArtFile(context)
             if (!file.exists() || file.length() < 128) return null
             return try {
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
-                val size = 256
-                val cropped = cropCenterSquare(raw, size)
-                if (cropped !== raw) raw.recycle()
-                val rounded = roundCorners(cropped, cornerPx)
-                if (rounded !== cropped) cropped.recycle()
-                rounded
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
             } catch (_: Throwable) {
                 null
             }
         }
 
-        private fun cropCenterSquare(src: Bitmap, targetSize: Int): Bitmap {
-            val side = minOf(src.width, src.height)
-            val x = (src.width - side) / 2
-            val y = (src.height - side) / 2
-            val square = Bitmap.createBitmap(src, x, y, side, side)
-            val scaled = Bitmap.createScaledBitmap(square, targetSize, targetSize, true)
-            if (scaled !== square && square !== src) square.recycle()
-            return scaled
+        private fun extractDominantColor(src: Bitmap?): Int {
+            if (src == null) return Color.rgb(44, 14, 24)
+            return try {
+                val tiny = Bitmap.createScaledBitmap(src, 12, 12, true)
+                var rSum = 0.0
+                var gSum = 0.0
+                var bSum = 0.0
+                var wSum = 0.0
+                for (y in 0 until tiny.height) {
+                    for (x in 0 until tiny.width) {
+                        val px = tiny.getPixel(x, y)
+                        val r = Color.red(px) / 255.0
+                        val g = Color.green(px) / 255.0
+                        val b = Color.blue(px) / 255.0
+                        val maxC = max(r, max(g, b))
+                        val minC = min(r, min(g, b))
+                        val sat = if (maxC > 0) (maxC - minC) / maxC else 0.0
+                        val w = 0.25 + sat * 1.65
+                        rSum += r * w
+                        gSum += g * w
+                        bSum += b * w
+                        wSum += w
+                    }
+                }
+                if (tiny !== src) tiny.recycle()
+                if (wSum <= 0) return Color.rgb(44, 14, 24)
+                val darken = 0.44
+                val r = max(16, min(255, ((rSum / wSum) * 255.0 * darken).toInt()))
+                val g = max(13, min(255, ((gSum / wSum) * 255.0 * darken).toInt()))
+                val b = max(20, min(255, ((bSum / wSum) * 255.0 * darken).toInt()))
+                Color.rgb(r, g, b)
+            } catch (_: Throwable) {
+                Color.rgb(44, 14, 24)
+            }
         }
 
-        private fun roundCorners(src: Bitmap, radius: Float): Bitmap {
-            val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        private fun withAlpha(color: Int, alpha: Int): Int {
+            return Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+        }
+
+        /**
+         * Renders a silky full-bleed feathered landscape artwork card bitmap:
+         * left ~artRatio filled edge-to-edge with cover art, feathered smoothly into
+         * the album's deepened dominant color with a crisp glass specular rim stroke.
+         */
+        private fun renderFeatheredCardBitmap(
+            art: Bitmap?,
+            width: Int,
+            height: Int,
+            cornerRadius: Float,
+            artWidthFraction: Float,
+        ): Bitmap {
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val rect = Rect(0, 0, src.width, src.height)
-            val rectF = RectF(rect)
-            canvas.drawARGB(0, 0, 0, 0)
-            canvas.drawRoundRect(rectF, radius, radius, paint)
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            canvas.drawBitmap(src, rect, rect, paint)
+            val dom = extractDominantColor(art)
+            val deepRight = Color.rgb(11, 11, 15)
+
+            // Clip entire card to smooth rounded rectangle.
+            val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            val clipPath = Path().apply {
+                addRoundRect(rect, cornerRadius, cornerRadius, Path.Direction.CW)
+            }
+            canvas.save()
+            canvas.clipPath(clipPath)
+
+            // 1. Base ambient wash from dominant album color -> rich dark right edge.
+            val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, width.toFloat(), height.toFloat() * 0.25f,
+                    intArrayOf(dom, dom, deepRight),
+                    floatArrayOf(0f, 0.56f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(rect, basePaint)
+
+            // 2. Full-bleed left artwork filling top-to-bottom & left edge (zero margins!).
+            val artZoneW = (width * artWidthFraction).toInt()
+            if (art != null) {
+                val srcW = art.width.toFloat()
+                val srcH = art.height.toFloat()
+                val scale = max(artZoneW / srcW, height / srcH)
+                val cropW = (artZoneW / scale).toInt().coerceIn(1, art.width)
+                val cropH = (height / scale).toInt().coerceIn(1, art.height)
+                val sx = ((art.width - cropW) / 2).coerceAtLeast(0)
+                val sy = ((art.height - cropH) / 2).coerceAtLeast(0)
+                val srcRect = Rect(sx, sy, sx + cropW, sy + cropH)
+                val dstRect = Rect(0, 0, artZoneW, height)
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(art, srcRect, dstRect, bmpPaint)
+            } else {
+                // Sleek Apple Music crimson gradient poster fallback
+                val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, artZoneW.toFloat(), height.toFloat(),
+                        intArrayOf(
+                            Color.rgb(250, 45, 72),
+                            Color.rgb(162, 22, 52),
+                            Color.rgb(44, 14, 24),
+                        ),
+                        floatArrayOf(0f, 0.55f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, artZoneW.toFloat(), height.toFloat(), fallbackPaint)
+            }
+
+            // 3. Silky multi-stop horizontal feather melting artwork into dominant right panel.
+            val featherPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, artZoneW.toFloat(), 0f,
+                    intArrayOf(
+                        withAlpha(dom, 0),
+                        withAlpha(dom, 0),
+                        withAlpha(dom, 130),
+                        withAlpha(dom, 238),
+                        withAlpha(dom, 255),
+                    ),
+                    floatArrayOf(0f, 0.34f, 0.66f, 0.90f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, artZoneW.toFloat() + 4f, height.toFloat(), featherPaint)
+
+            // 4. Subtle top/bottom vignette for effortless white text contrast.
+            val vigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    intArrayOf(
+                        Color.argb(26, 0, 0, 0),
+                        Color.argb(0, 0, 0, 0),
+                        Color.argb(88, 0, 0, 0),
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(rect, vigPaint)
+            canvas.restore()
+
+            // 5. Crisp translucent specular glass rim border.
+            val strokeRect = RectF(1f, 1f, width - 1f, height - 1f)
+            val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+                shader = LinearGradient(
+                    0f, 0f, 0f, height.toFloat(),
+                    intArrayOf(Color.argb(72, 255, 255, 255), Color.argb(22, 255, 255, 255)),
+                    null,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRoundRect(strokeRect, cornerRadius, cornerRadius, rimPaint)
             return out
         }
 
@@ -144,19 +277,22 @@ class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallH
             views.setTextViewText(R.id.widget_mini_artist, artist)
             views.setImageViewResource(
                 R.id.widget_mini_play,
-                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+                if (isPlaying) R.drawable.ic_widget_pause_dark else R.drawable.ic_widget_play_dark
             )
 
-            val art = loadRoundedArt(context, 28f)
-            if (art != null) {
-                views.setImageViewBitmap(R.id.widget_mini_art, art)
-            } else {
-                views.setImageViewResource(R.id.widget_mini_art, R.drawable.widget_art_placeholder)
-            }
+            val rawArt = loadRawArt(context)
+            val bg = renderFeatheredCardBitmap(
+                art = rawArt,
+                width = 880,
+                height = 196,
+                cornerRadius = 56f,
+                artWidthFraction = 0.34f,
+            )
+            views.setImageViewBitmap(R.id.widget_mini_bg, bg)
 
             val openPi = openAppIntent(context)
             views.setOnClickPendingIntent(R.id.widget_mini_root, openPi)
-            views.setOnClickPendingIntent(R.id.widget_mini_art, openPi)
+            views.setOnClickPendingIntent(R.id.widget_mini_art_tap, openPi)
             views.setOnClickPendingIntent(R.id.widget_mini_text_wrap, openPi)
             views.setOnClickPendingIntent(
                 R.id.widget_mini_prev,
@@ -176,8 +312,7 @@ class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallH
         fun buildCardViews(context: Context): RemoteViews {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val title = prefs.getString(KEY_TITLE, "")?.takeIf { it.isNotBlank() } ?: "Zylo Music"
-            val artist = prefs.getString(KEY_ARTIST, "")?.takeIf { it.isNotBlank() } ?: "Pick a song to play"
-            val album = prefs.getString(KEY_ALBUM, "")?.takeIf { it.isNotBlank() } ?: "Personal Player"
+            val artist = prefs.getString(KEY_ARTIST, "")?.takeIf { it.isNotBlank() } ?: "Tap to listen"
             val isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false)
             val posMs = prefs.getLong(KEY_POSITION_MS, 0L)
             val durMs = prefs.getLong(KEY_DURATION_MS, 0L)
@@ -185,36 +320,37 @@ class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallH
             val views = RemoteViews(context.packageName, R.layout.widget_zylo_card)
             views.setTextViewText(R.id.widget_card_title, title)
             views.setTextViewText(R.id.widget_card_artist, artist)
-            views.setTextViewText(R.id.widget_card_badge, if (isPlaying) "ZYLO • PLAYING" else "ZYLO • PAUSED")
+            views.setTextViewText(R.id.widget_card_badge, if (isPlaying) "NOW PLAYING" else "ZYLO")
             views.setImageViewResource(
                 R.id.widget_card_dot,
                 if (isPlaying) R.drawable.widget_status_dot_playing else R.drawable.widget_status_dot_paused
             )
             views.setImageViewResource(
                 R.id.widget_card_play,
-                if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+                if (isPlaying) R.drawable.ic_widget_pause_dark else R.drawable.ic_widget_play_dark
             )
 
             if (durMs > 0L) {
                 val pct = ((posMs.coerceIn(0L, durMs) * 1000L) / durMs).toInt()
                 views.setProgressBar(R.id.widget_card_progress, 1000, pct, false)
                 views.setViewVisibility(R.id.widget_card_progress, View.VISIBLE)
-                views.setTextViewText(R.id.widget_card_album, album)
             } else {
                 views.setProgressBar(R.id.widget_card_progress, 1000, 0, false)
-                views.setTextViewText(R.id.widget_card_album, "Tap to start listening")
             }
 
-            val art = loadRoundedArt(context, 36f)
-            if (art != null) {
-                views.setImageViewBitmap(R.id.widget_card_art, art)
-            } else {
-                views.setImageViewResource(R.id.widget_card_art, R.drawable.widget_art_placeholder)
-            }
+            val rawArt = loadRawArt(context)
+            val bg = renderFeatheredCardBitmap(
+                art = rawArt,
+                width = 960,
+                height = 440,
+                cornerRadius = 56f,
+                artWidthFraction = 0.56f,
+            )
+            views.setImageViewBitmap(R.id.widget_card_bg, bg)
 
             val openPi = openAppIntent(context)
             views.setOnClickPendingIntent(R.id.widget_card_root, openPi)
-            views.setOnClickPendingIntent(R.id.widget_card_art, openPi)
+            views.setOnClickPendingIntent(R.id.widget_card_art_tap, openPi)
             views.setOnClickPendingIntent(R.id.widget_card_meta, openPi)
             views.setOnClickPendingIntent(
                 R.id.widget_card_prev,
@@ -302,7 +438,7 @@ class ZyloWidgetBridge(private val context: Context) : MethodChannel.MethodCallH
                     connectTimeout = 5000
                     readTimeout = 7000
                     instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "ZyloAndroidWidget/2.1")
+                    setRequestProperty("User-Agent", "ZyloAndroidWidget/2.0.1")
                 }
                 conn.inputStream.use { input ->
                     val tmp = File(context.filesDir, "$ART_CACHE_FILE.tmp")

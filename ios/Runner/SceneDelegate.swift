@@ -23,5 +23,19 @@ class SceneDelegate: FlutterSceneDelegate {
       _ = AppDelegate.handleWidgetURL(context.url)
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    ensureWidgetChannel()
+  }
+
+  override func sceneDidBecomeActive(_ scene: UIScene) {
+    super.sceneDidBecomeActive(scene)
+    ensureWidgetChannel()
+  }
+
+  private func ensureWidgetChannel() {
+    guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
+          let vc = windowScene.windows.first?.rootViewController as? FlutterViewController else {
+      return
+    }
+    AppDelegate.registerWidgetChannel(with: vc.binaryMessenger)
   }
 }

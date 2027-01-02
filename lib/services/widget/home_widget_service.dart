@@ -23,7 +23,9 @@ class HomeWidgetService {
 
   StreamSubscription<MediaItem?>? _mediaSub;
   StreamSubscription<PlaybackState>? _stateSub;
+  StreamSubscription<dynamic>? _snapshotSub;
   Timer? _periodicTimer;
+  Timer? _delayedSyncTimer;
 
   String _lastPushSignature = '';
   bool _initialized = false;
@@ -37,14 +39,21 @@ class HomeWidgetService {
 
     _mediaSub = audioHandler.mediaItem.listen((_) {
       unawaited(pushNow(force: true));
+      // Re-push shortly after so late artwork URL / duration updates always land.
+      _scheduleDelayedSync();
     });
 
-    _stateSub = audioHandler.playbackState.listen((state) {
+    _stateSub = audioHandler.playbackState.listen((_) {
       unawaited(pushNow(force: false));
     });
 
+    _snapshotSub = audioHandler.playingStream.listen((_) {
+      unawaited(pushNow(force: true));
+      _scheduleDelayedSync();
+    });
+
     // Periodically refresh progress bar on active widgets without spamming.
-    _periodicTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    _periodicTimer = Timer.periodic(const Duration(seconds: 12), (_) {
       if (audioHandler.playbackState.value.playing) {
         unawaited(pushNow(force: true));
       }
@@ -52,6 +61,13 @@ class HomeWidgetService {
 
     unawaited(pushNow(force: true));
     unawaited(_consumePendingAction());
+  }
+
+  void _scheduleDelayedSync() {
+    _delayedSyncTimer?.cancel();
+    _delayedSyncTimer = Timer(const Duration(milliseconds: 1400), () {
+      unawaited(pushNow(force: true));
+    });
   }
 
   Future<void> _consumePendingAction() async {
@@ -98,22 +114,35 @@ class HomeWidgetService {
     if (!(Platform.isAndroid || Platform.isIOS)) return;
 
     final item = audioHandler.mediaItem.valueOrNull;
+    final track = audioHandler.currentTrack;
     final state = audioHandler.playbackState.value;
 
-    final title = item?.title.trim().isNotEmpty == true ? item!.title.trim() : '';
-    final artist =
-        item?.artist?.trim().isNotEmpty == true ? item!.artist!.trim() : '';
-    final album =
-        item?.album?.trim().isNotEmpty == true ? item!.album!.trim() : '';
+    final title = (item?.title.trim().isNotEmpty == true)
+        ? item!.title.trim()
+        : (track?.title.trim() ?? '');
+    final artist = (item?.artist?.trim().isNotEmpty == true)
+        ? item!.artist!.trim()
+        : (track?.artist.trim() ?? '');
+    final album = (item?.album?.trim().isNotEmpty == true)
+        ? item!.album!.trim()
+        : (track?.album.trim() ?? '');
+
     final artUri = item?.artUri;
-    final artUrl = (artUri != null && (artUri.scheme == 'http' || artUri.scheme == 'https'))
+    var artUrl = (artUri != null &&
+            (artUri.scheme == 'http' || artUri.scheme == 'https'))
         ? artUri.toString()
         : '';
+    if (artUrl.isEmpty && track != null && track.artworkUrl.startsWith('http')) {
+      artUrl = track.artworkUrl;
+    }
     final artFilePath =
         (artUri != null && artUri.scheme == 'file') ? artUri.toFilePath() : '';
+
     final isPlaying = state.playing;
     final positionMs = state.position.inMilliseconds;
-    final durationMs = (item?.duration?.inMilliseconds ?? 0);
+    final durationMs = (item?.duration?.inMilliseconds ?? 0) > 0
+        ? item!.duration!.inMilliseconds
+        : (track?.duration.inMilliseconds ?? 0);
 
     // Deduplicate rapid state ticks (ignore tiny position changes unless forced).
     final sig = '$title|$artist|$artUrl|$artFilePath|$isPlaying|$durationMs';
@@ -130,6 +159,7 @@ class HomeWidgetService {
         'isPlaying': isPlaying,
         'positionMs': positionMs < 0 ? 0 : positionMs,
         'durationMs': durationMs < 0 ? 0 : durationMs,
+        'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
       });
     } catch (e) {
       debugPrint('[ZyloWidget] update skipped: $e');
@@ -138,7 +168,9 @@ class HomeWidgetService {
 
   Future<void> dispose() async {
     _periodicTimer?.cancel();
+    _delayedSyncTimer?.cancel();
     await _mediaSub?.cancel();
     await _stateSub?.cancel();
+    await _snapshotSub?.cancel();
   }
 }
