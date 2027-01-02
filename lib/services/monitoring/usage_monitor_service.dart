@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
+import '../../core/constants/app_constants.dart';
 import '../../models/audio_quality_settings.dart';
 import '../../models/track.dart';
 import '../storage/local_storage_service.dart';
@@ -161,7 +162,7 @@ class UsageMonitorService extends ChangeNotifier {
       'installation_id': _installationId,
       'device_model': _deviceModel,
       'os_version': _osVersion,
-      'app_version': '1.0.10',
+      'app_version': AppConstants.appVersion,
       'event_type': eventType,
       'track_id': track?.id ?? '',
       'track_title': track?.title ?? '',
